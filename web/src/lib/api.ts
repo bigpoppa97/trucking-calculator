@@ -16,6 +16,7 @@ import type {
   TollRecalcResultDto,
   TollRuleType,
   TollSystemRuleDto,
+  TollVatRateDto,
   UserDto,
   UserRole,
 } from './types.js'
@@ -195,7 +196,9 @@ export const api = {
 
   /** "Save to route database" (PRD §3.2 step 3). */
   async saveFetchedRoute(fetched: FetchedRouteDto): Promise<RouteDetailsDto> {
-    return (await request<{ route: RouteDetailsDto }>('POST', '/api/routes', fetched)).route
+    // The VAT view is the server's read-time calculation, not route data.
+    const { tollVat: _tollVat, ...route } = fetched
+    return (await request<{ route: RouteDetailsDto }>('POST', '/api/routes', route)).route
   },
 
   // --- Company-preferred via waypoints (PRD §3.3) ---
@@ -318,12 +321,27 @@ export const api = {
     ruleType: TollRuleType
     value: number
     note?: string
+    amountNet?: boolean
   }): Promise<TollSystemRuleDto[]> {
     return (await request<{ rules: TollSystemRuleDto[] }>('PUT', '/api/toll-rules', input)).rules
   },
 
   async deleteTollRule(id: number): Promise<TollSystemRuleDto[]> {
     return (await request<{ rules: TollSystemRuleDto[] }>('DELETE', `/api/toll-rules/${id}`)).rules
+  },
+
+  // --- VAT inside HERE's toll prices (16.11.2026, config screen) ---
+
+  async listTollVatRates(): Promise<TollVatRateDto[]> {
+    return (await request<{ rates: TollVatRateDto[] }>('GET', '/api/toll-vat-rates')).rates
+  },
+
+  async upsertTollVatRate(input: { country: string; systemFragment?: string; ratePct: number; note?: string }): Promise<TollVatRateDto[]> {
+    return (await request<{ rates: TollVatRateDto[] }>('PUT', '/api/toll-vat-rates', input)).rates
+  },
+
+  async deleteTollVatRate(id: number): Promise<TollVatRateDto[]> {
+    return (await request<{ rates: TollVatRateDto[] }>('DELETE', `/api/toll-vat-rates/${id}`)).rates
   },
 
   // --- History screen (PRD §5.3) ---

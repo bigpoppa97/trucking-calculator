@@ -6,6 +6,7 @@ import type { RouteDetailsDto, RouteSummaryDto, RouteWaypointDto } from '../lib/
 import { formatEur, formatKm } from '../lib/format.js'
 import { FillFromHerePanel } from '../components/FillFromHere.js'
 import { RecalcTollsPanel, TollCheckWarnings } from '../components/TollCheck.js'
+import { vatLabel } from '../lib/tollVat.js'
 
 /**
  * Route database screen (PRD §5.3): all routes, "tolls pending verification"
@@ -234,7 +235,9 @@ function WaypointsSection() {
       <p className="mb-3 text-xs text-slate-500">
         Punkty via wymuszają na HERE przebieg przez preferowane przejścia (np. WAW-BUD przez Chyżne i Šahy). Działają
         przy pierwszym pobraniu nowej trasy oraz przy „Pobierz przebieg drogi" — zapisane km i opłaty istniejących tras
-        pozostają bez zmian.
+        pozostają bez zmian. Dłuższa trasa bierze punkty każdej pary przystanków (WAW-BUD-VIE-PRG — punkty WAW-BUD na
+        odcinku do Budapesztu), a para bez własnych punktów — punkty pary odwrotnej w odwrotnej kolejności (BUD-WAW przez
+        Šahy, potem Chyżne). Punkty wpisane dla całego kodu trasy wygrywają.
       </p>
 
       <div className="mb-3 flex items-end gap-2">
@@ -342,8 +345,8 @@ function WaypointsSection() {
             </button>
           </div>
           <p className="mt-2 text-xs text-slate-500">
-            Kolejność punktów = kolejność przejazdu. Dla tras z lotniskami pośrednimi (np. WAW-BER-FRA) lotniska mają
-            pozycje 1000, 2000… — punkt z kolejnością 500 wypada przed pierwszym lotniskiem pośrednim.
+            Kolejność punktów = kolejność przejazdu. Punkty wpisane dla całego kodu z przystankami pośrednimi (np. WAW-BER-FRA)
+            wypadają przed pierwszym przystankiem pośrednim — zwykle wystarczą punkty par (WAW-BER, BER-FRA).
           </p>
         </>
       )}
@@ -381,7 +384,7 @@ function RouteDetailPanel({
           <tr className="border-b border-slate-200 text-left text-xs uppercase text-slate-500">
             <th className="py-1 pr-2 font-medium">Kraj</th>
             <th className="py-1 pr-2 font-medium">Km</th>
-            <th className="py-1 pr-2 font-medium">Opłata</th>
+            <th className="py-1 pr-2 font-medium">Opłata netto</th>
             <th className="py-1 pr-2 font-medium">Status</th>
             <th className="py-1 font-medium">Akcja</th>
           </tr>
@@ -403,7 +406,7 @@ function RouteDetailPanel({
         </tbody>
       </table>
 
-      <TollCheckWarnings warnings={route.tollCheck?.warnings ?? []} className="mb-3" />
+      <TollCheckWarnings warnings={[...(route.tollCheck?.warnings ?? []), ...(route.tollVat?.warnings ?? [])]} className="mb-3" />
 
       <FillFromHerePanel route={route} onFilled={onUpdated} className="mb-4" />
 
@@ -433,7 +436,10 @@ function TollRow({
 }) {
   const { user } = useAuth()
   const toll = route.tolls.find(t => t.country === country)
-  const [value, setValue] = useState(toll === undefined ? '' : String(toll.tollEur).replace('.', ','))
+  // Net of VAT (16.11.2026): an estimate shows — and is confirmed as — its net amount; verified values are net.
+  const vat = route.tollVat?.countries[country]
+  const net = toll === undefined ? null : toll.status === 'estimate' ? (vat?.netEur ?? toll.tollEur) : toll.tollEur
+  const [value, setValue] = useState(net === null ? '' : String(net).replace('.', ','))
   const [busy, setBusy] = useState(false)
   // Toll values are trust-tier data verified against invoices (PRD §4.3) —
   // entry and verification are finance/admin actions; the backend enforces
@@ -466,10 +472,17 @@ function TollRow({
       <td className="py-1.5 pr-2 tabular-nums">
         {route.countryKm[country] === undefined ? '—' : formatKm(route.countryKm[country])}
       </td>
-      <td className="py-1.5 pr-2 tabular-nums">{toll === undefined ? '—' : formatEur(toll.tollEur)}</td>
+      <td className="py-1.5 pr-2 tabular-nums">
+        {net === null ? '—' : formatEur(net)}
+        {toll !== undefined && net !== null && Math.abs(toll.tollEur - net) >= 0.005 && (
+          <span className="block text-[11px] text-slate-400" title="Kwota z HERE (z VAT)">
+            brutto {formatEur(toll.tollEur)}
+          </span>
+        )}
+      </td>
       <td className="py-1.5 pr-2 text-xs">
         {toll === undefined && <span className="text-orange-700">brak — do uzupełnienia</span>}
-        {toll?.status === 'estimate' && <span className="text-amber-700">szacunek z HERE</span>}
+        {toll?.status === 'estimate' && <span className="text-amber-700">szacunek z HERE · {vatLabel(vat)}</span>}
         {toll?.status === 'verified' && (
           <span className="text-green-700">
             zweryfikowana{toll.verifiedBy !== null && ` · ${toll.verifiedBy}`}
@@ -493,7 +506,8 @@ function TollRow({
               value={value}
               onChange={e => setValue(e.target.value)}
               className="w-24 rounded border border-slate-300 px-2 py-1 text-xs"
-              placeholder="EUR"
+              placeholder="EUR netto"
+              title="Kwota netto (bez VAT), np. z faktury"
             />
             <button
               type="button"

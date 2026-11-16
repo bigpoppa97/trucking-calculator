@@ -49,6 +49,9 @@ vi.mock('../lib/api.js', async importOriginal => {
       recalculateTolls: vi.fn(),
       upsertTollRule: vi.fn(),
       deleteTollRule: vi.fn(),
+      listTollVatRates: vi.fn(),
+      upsertTollVatRate: vi.fn(),
+      deleteTollVatRate: vi.fn(),
       saveCalculation: vi.fn(),
       listCalculations: vi.fn(),
     },
@@ -114,7 +117,7 @@ describe('RouteDbPage (PRD §5.3)', () => {
 
     await user.click(await screen.findByText('WAW-OSL'))
     const detail = await screen.findByRole('region', { name: 'Szczegóły trasy WAW-OSL' })
-    expect(within(detail).getByText('szacunek z HERE')).toBeInTheDocument()
+    expect(within(detail).getByText(/szacunek z HERE/)).toBeInTheDocument()
 
     const input = within(detail).getByLabelText('Kwota opłaty PL')
     await user.clear(input)
@@ -258,6 +261,7 @@ describe('ConfigPage (finance)', () => {
     ])
     mocked.listSeenTollSystems.mockResolvedValue([])
     mocked.listTollRecalcCandidates.mockResolvedValue([])
+    mocked.listTollVatRates.mockResolvedValue([])
   })
 
   it('saves edited values, accepting comma decimals', async () => {
@@ -328,6 +332,7 @@ describe('ConfigPage (finance)', () => {
         tollSystem: 'A4 Stalexport',
         ruleType: 'replace_per_gate',
         value: 30,
+        amountNet: true,
       }),
     )
     expect(await screen.findByText('A4 STALEXPORT')).toBeInTheDocument()
@@ -369,6 +374,7 @@ describe('ConfigPage (finance)', () => {
         gateFilter: 'Świecko',
         ruleType: 'replace_per_gate',
         value: 40,
+        amountNet: true,
       }),
     )
   })
@@ -490,5 +496,67 @@ describe('HistoryPage (frozen snapshots)', () => {
 
     await waitFor(() => expect(mocked.listCalculations).toHaveBeenLastCalledWith('WAW-BUD'))
     expect(await screen.findByText('Brak zapisanych kalkulacji.')).toBeInTheDocument()
+  })
+})
+
+describe('16.11.2026 — VAT in tolls', () => {
+  beforeEach(() => {
+    mocked.getConfig.mockResolvedValue({ fuelPriceEurPerLitre: 1.4, fuelConsumptionLPer100Km: 28, driverDayRateEur: 160, monthlyOverheadEur: 3012, monthDays: 30 })
+    mocked.getFleetVariants.mockResolvedValue([])
+    mocked.listSeenTollSystems.mockResolvedValue([])
+    mocked.listTollRecalcCandidates.mockResolvedValue([])
+    mocked.listTollRules.mockResolvedValue([
+      { id: 1, tollSystem: 'A2 AUTOSTRADA WIELKOPOLSKA', gateFilter: '', ruleType: 'replace_per_gate', value: 165, note: 'AWSA', updatedBy: null, updatedAt: null, amountNet: true },
+    ])
+    mocked.listTollVatRates.mockResolvedValue([
+      { id: 1, country: 'BE', systemFragment: '', ratePct: 0, note: 'Flandria i Bruksela: podatek, bez VAT', updatedBy: 'start', updatedAt: null },
+      { id: 2, country: 'BE', systemFragment: 'WALLON', ratePct: 21, note: 'Walonia', updatedBy: 'start', updatedAt: null },
+    ])
+  })
+
+  it('config: the VAT table, a new rate, and a rule switched to "with VAT"', async () => {
+    mocked.upsertTollVatRate.mockResolvedValue([])
+    mocked.upsertTollRule.mockResolvedValue([])
+    const user = userEvent.setup()
+    render(<ConfigPage />)
+
+    const section = await screen.findByRole('region', { name: 'VAT w opłatach drogowych' })
+    expect(await within(section).findByText('WALLON')).toBeInTheDocument()
+    expect(within(section).getByText('cały kraj')).toBeInTheDocument()
+    expect(within(section).getByText('21%')).toBeInTheDocument()
+
+    await user.type(within(section).getByLabelText('Kraj (kod)'), 'ro')
+    await user.type(within(section).getByLabelText('VAT (%)'), '19')
+    await user.click(within(section).getByRole('button', { name: 'Zapisz stawkę' }))
+    await waitFor(() => expect(mocked.upsertTollVatRate).toHaveBeenCalledWith({ country: 'RO', ratePct: 19 }))
+
+    const rules = screen.getByRole('region', { name: 'Korekty systemów poboru opłat' })
+    await user.click(within(rules).getByRole('button', { name: 'netto' }))
+    await waitFor(() =>
+      expect(mocked.upsertTollRule).toHaveBeenCalledWith({
+        tollSystem: 'A2 AUTOSTRADA WIELKOPOLSKA',
+        ruleType: 'replace_per_gate',
+        value: 165,
+        note: 'AWSA',
+        amountNet: false,
+      }),
+    )
+  })
+
+  it('route DB: an estimate shows (and confirms) its net amount', async () => {
+    mocked.listRoutes.mockResolvedValue(SUMMARIES)
+    mocked.getRoute.mockResolvedValue({
+      ...WAW_OSL,
+      tolls: [{ country: 'PL', tollEur: 61.5, status: 'estimate', fetchedAt: '2026-07-02', verifiedBy: null, verifiedAt: null }],
+      tollVat: { countries: { PL: { netEur: 50, vatEur: 11.5, basis: 'items', vatPct: 23 } }, items: [], warnings: [] },
+    })
+    const user = userEvent.setup()
+    render(asFinance(<RouteDbPage />))
+    await user.click(await screen.findByText('WAW-OSL'))
+    const detail = await screen.findByRole('region', { name: 'Szczegóły trasy WAW-OSL' })
+    expect(within(detail).getByText('Opłata netto')).toBeInTheDocument()
+    expect(within(detail).getByText('brutto 61,50 €')).toBeInTheDocument()
+    expect(within(detail).getByText('szacunek z HERE · VAT 23%')).toBeInTheDocument()
+    expect(within(detail).getByLabelText('Kwota opłaty PL')).toHaveValue('50')
   })
 })

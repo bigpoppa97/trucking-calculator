@@ -551,3 +551,63 @@ describe('09.11.2026 — places other than airports', () => {
     expect(mocked.createPlace).toHaveBeenCalledWith({ name: 'Barwinek', lat: 50.6034, lon: 18.2818 })
   })
 })
+
+describe('16.11.2026 — tolls net of VAT', () => {
+  const MXP: FetchedRouteDto = {
+    routeCode: 'MXP-AMS',
+    stops: ['MXP', 'AMS'],
+    totalKm: 1292.1,
+    countryKm: { IT: 221.6, FR: 643, NL: 118.6 },
+    tollEstimates: { IT: 505.2, FR: 187.4, NL: 18.17 },
+    sections: [],
+    vehicleProfile: { axleCount: 5, grossWeightKg: 40000, emissionType: 'euro6' },
+    fetchedAt: '2026-11-16T09:40:00.000Z',
+    warnings: [],
+    tollCheck: {
+      checkedAt: '2026-11-16T09:40:00.000Z',
+      warnings: [],
+      items: [
+        { country: 'IT', tollSystem: "AUTOSTRADE PER L'ITALIA", gates: [], gateCoords: [], hereEur: 93.6, finalEur: 93.6, originalPrice: 93.6, originalCurrency: 'EUR', ruleId: null, ruleSignature: null, ruleApplied: false },
+        { country: 'IT', tollSystem: 'TRAFORO DEL MONTE BIANCO', gates: [], gateCoords: [], hereEur: 411.6, finalEur: 411.6, originalPrice: 411.6, originalCurrency: 'EUR', ruleId: null, ruleSignature: null, ruleApplied: false },
+        { country: 'FR', tollSystem: 'APRR', gates: [], gateCoords: [], hereEur: 187.4, finalEur: 187.4, originalPrice: 187.4, originalCurrency: 'EUR', ruleId: null, ruleSignature: null, ruleApplied: false },
+        { country: 'NL', tollSystem: 'VRACHTWAGENHEFFING', gates: [], gateCoords: [], hereEur: 18.17, finalEur: 18.17, originalPrice: 18.17, originalCurrency: 'EUR', ruleId: null, ruleSignature: null, ruleApplied: false },
+      ],
+    },
+    tollVat: {
+      countries: {
+        IT: { netEur: 414.1, vatEur: 91.1, basis: 'items', vatPct: 22 },
+        FR: { netEur: 156.17, vatEur: 31.23, basis: 'items', vatPct: 20 },
+        NL: { netEur: 18.17, vatEur: 0, basis: 'items', vatPct: 0 },
+      },
+      items: [
+        { vatPct: 22, netEur: 76.72, source: 'rate' },
+        { vatPct: 22, netEur: 337.38, source: 'rate' },
+        { vatPct: 20, netEur: 156.17, source: 'rate' },
+        { vatPct: 0, netEur: 18.17, source: 'rate' },
+      ],
+      warnings: [],
+    },
+  }
+
+  it('the table, the HERE details and the costs show the net amounts', async () => {
+    mocked.getRoute.mockResolvedValue(null)
+    mocked.fetchRouteFromHere.mockResolvedValue(MXP)
+    mocked.saveFetchedRoute.mockResolvedValue({ ...WAW_PRG, routeCode: 'MXP-AMS' })
+    const user = await renderPage()
+    await lookupRoute(user, 'MXP-AMS')
+    await user.click(screen.getByRole('button', { name: 'Zapytaj HERE API' }))
+
+    const italy = await screen.findByTestId('toll-IT')
+    expect(italy).toHaveTextContent('414,10 €')
+    expect(italy).toHaveTextContent('brutto 505,20 €')
+    expect(screen.getByTestId('toll-NL')).not.toHaveTextContent('brutto')
+    expect(screen.getByText('szacunek · VAT 22%')).toBeInTheDocument()
+    expect(screen.getByText('szacunek · bez VAT')).toBeInTheDocument()
+    await user.click(screen.getByText(/Szczegóły opłat z HERE/))
+    expect(screen.getByText('337,38 €')).toBeInTheDocument()
+
+    const costs = screen.getByRole('region', { name: 'Kalkulacja kosztów' })
+    expect(within(costs).getByText('Autostrady (opłaty netto)')).toBeInTheDocument()
+    expect(within(costs).getByText('588,44 €')).toBeInTheDocument() // 414,10 + 156,17 + 18,17
+  })
+})

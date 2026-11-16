@@ -140,6 +140,24 @@ i miejscem tablicy, kalkulator bierze współrzędne lotniska (stare trasy licz�
 w kalkulatorze bez importu CSV. Tablica bierze km z Bazy tras dla każdej pary (ręczna korekta km w kalkulatorze wygrywa
 też np. dla WYSO-WAW), ale sama zapisuje do Bazy tras tylko pary lotnisk — przepinki liczą tylko km.
 
+## Kalkulator: opłaty netto i przejścia graniczne (od 16.11.2026)
+
+- **Opłaty drogowe netto.** HERE podaje opłatę tak, jak pobiera ją operator — bez rozbicia na VAT (np. Mont Blanc
+  411,60 € = cennik z włoskim VAT 22%). Kalkulator odejmuje VAT według tabeli w Konfiguracji → „VAT w opłatach
+  drogowych”: stawka kraju (np. IT 22%, FR 20%, HU 27%, AT 20%) albo stawka dla systemów, których nazwa zawiera fragment
+  (BE „WALLON” 21%, PL „WIELKOPOLSKA” / „STALEXPORT” / „AMBER” 23%); 0% = opłata bez VAT (DE, CZ, SK, PL e-TOLL, BE
+  Flandria i Bruksela, LU, CH, NL). Koszty zlecenia: „Autostrady (opłaty netto)”; tabela krajów pokazuje netto i pod
+  spodem brutto z HERE, szczegóły opłat — stawkę i netto każdej pozycji. W bazie zostają kwoty z HERE, netto liczy się
+  przy każdym odczycie, więc zmiana stawki działa od razu we wszystkich trasach. Kraj bez stawki → ostrzeżenie.
+- Opłaty zweryfikowane i wpisane ręcznie są netto (z faktury); „Zweryfikuj” szacunek zapisuje kwotę netto.
+- Korekty systemów: kwota z reguły jest netto (np. kalkulator ASFINAG), chyba że przy regule ustawiono „z VAT” (cennik
+  dla klientów — reguła A2 AWSA; mnożnik zawsze liczy od ceny HERE z VAT). Przełącznik „netto / z VAT” w tabeli reguł.
+- Trasy sprawdzone w HERE przed 27.10.2026 nie mają rozbicia na systemy — dostają stawkę kraju; „Przelicz nieaktualne”
+  pobiera rozbicie. Kalkulacje zapisane przed 16.11.2026 mają opłaty brutto (podpis w Historii).
+- **Przejścia graniczne na odcinkach.** Dłuższa trasa bierze preferowane punkty każdej pary przystanków
+  (`WAW-BUD-VIE-PRG` — Chyżne i Šahy z `WAW-BUD` na odcinku do Budapesztu); para bez punktów — punkty pary odwrotnej
+  w odwrotnej kolejności (`BUD-WAW` przez Šahy, potem Chyżne). Punkty wpisane dla całego kodu trasy wygrywają.
+
 ## Serwis i strona zestawu
 
 - **Serwis** = okres, w którym auto (albo naczepa) jest niedostępne. Nie zmienia km ani kwot.

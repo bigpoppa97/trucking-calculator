@@ -7,6 +7,7 @@ import type {
   TollRecalcCandidateDto,
   TollRuleType,
   TollSystemRuleDto,
+  TollVatRateDto,
 } from '../lib/types.js'
 import { NumberField } from '../components/NumberField.js'
 import { formatEur } from '../lib/format.js'
@@ -162,6 +163,8 @@ export function ConfigPage() {
 
       <TollRulesSection rules={tollRules} onChanged={setTollRules} onMessage={setMessage} />
 
+      <TollVatSection onMessage={setMessage} />
+
       {/* Re-reads the candidates whenever the rules change. */}
       <BulkRecalcSection
         rulesVersion={JSON.stringify(tollRules)}
@@ -306,6 +309,8 @@ function TollRulesSection({
   const [ruleType, setRuleType] = useState<TollRuleType>('replace_per_gate')
   const [value, setValue] = useState('')
   const [note, setNote] = useState('')
+  // 16.11.2026: a per-gate price is net unless ticked (tariffs typed from e.g. ASFINAG's calculator are net).
+  const [withVat, setWithVat] = useState(false)
   const [seen, setSeen] = useState<SeenTollSystemDto[]>([])
 
   // Real system / gate names from stored routes — reloaded with the rules.
@@ -338,16 +343,36 @@ function TollRulesSection({
           ruleType,
           value: parsed,
           ...(note.trim() !== '' ? { note: note.trim() } : {}),
+          amountNet: ruleType === 'replace_per_gate' && !withVat,
         }),
       )
       setSystem('')
       setGateFilter('')
       setValue('')
       setNote('')
+      setWithVat(false)
       onMessage({
         kind: 'ok',
         text: 'Reguła zapisana. Działa przy kolejnych pobraniach z HERE — zapisane trasy przelicz niżej („Przeliczanie szacunków opłat”).',
       })
+    } catch (error) {
+      onMessage({ kind: 'error', text: error instanceof ApiError ? error.message : 'Nie udało się zapisać reguły.' })
+    }
+  }
+
+  /** Same rule, the other VAT basis (net ⇄ with VAT). */
+  const toggleVat = async (rule: TollSystemRuleDto) => {
+    try {
+      onChanged(
+        await api.upsertTollRule({
+          tollSystem: rule.tollSystem,
+          ...((rule.gateFilter ?? '') !== '' ? { gateFilter: rule.gateFilter } : {}),
+          ruleType: rule.ruleType,
+          value: rule.value,
+          ...(rule.note !== null ? { note: rule.note } : {}),
+          amountNet: rule.amountNet !== true,
+        }),
+      )
     } catch (error) {
       onMessage({ kind: 'error', text: error instanceof ApiError ? error.message : 'Nie udało się zapisać reguły.' })
     }
@@ -379,6 +404,7 @@ function TollRulesSection({
               <th className="py-1.5 pr-2 font-medium">System poboru</th>
               <th className="py-1.5 pr-2 font-medium">Typ reguły</th>
               <th className="py-1.5 pr-2 font-medium">Wartość</th>
+              <th className="py-1.5 pr-2 font-medium">Kwota</th>
               <th className="py-1.5 pr-2 font-medium">Ostatnio zastosowana</th>
               <th className="py-1.5 pr-2 font-medium">Notatka</th>
               <th className="py-1.5 font-medium">Akcja</th>
@@ -395,6 +421,16 @@ function TollRulesSection({
                 </td>
                 <td className="py-1.5 pr-2 text-xs">{RULE_TYPE_LABELS[rule.ruleType]}</td>
                 <td className="py-1.5 pr-2 tabular-nums">{String(rule.value).replace('.', ',')}</td>
+                <td className="py-1.5 pr-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => void toggleVat(rule)}
+                    title="Kliknij, żeby przełączyć: kwota netto ⇄ kwota z VAT (wtedy kalkulator odejmie VAT wg stawki)"
+                    className="whitespace-nowrap rounded border border-slate-300 px-2 py-0.5 hover:bg-slate-50"
+                  >
+                    {rule.amountNet === false ? 'z VAT' : 'netto'}
+                  </button>
+                </td>
                 <td className="py-1.5 pr-2 text-xs">
                   {rule.lastMatchedAt === undefined ? (
                     '—'
@@ -503,6 +539,12 @@ function TollRulesSection({
           />
         </div>
       </div>
+      {ruleType === 'replace_per_gate' && (
+        <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+          <input type="checkbox" checked={withVat} onChange={e => setWithVat(e.target.checked)} />
+          Cena zawiera VAT (np. cennik autostrady dla klientów) — bez zaznaczenia: cena netto (np. kalkulator ASFINAG)
+        </label>
+      )}
       <button
         type="button"
         onClick={() => void addRule()}
@@ -525,6 +567,187 @@ function TollRulesSection({
           setGateFilter(gate)
         }}
       />
+    </section>
+  )
+}
+
+/**
+ * VAT inside HERE's toll prices (16.11.2026): HERE gives the amount as charged, without a tax
+ * breakdown; the calculator counts tolls net of the rate set here — the country's default,
+ * or a rate for toll systems whose name contains a fragment (BE "WALLON" 21%, PL "WIELKOPOLSKA" 23%).
+ */
+function TollVatSection({ onMessage }: { onMessage: (message: { kind: 'ok' | 'error'; text: string }) => void }) {
+  const [rates, setRates] = useState<TollVatRateDto[] | null>(null)
+  const [country, setCountry] = useState('')
+  const [fragment, setFragment] = useState('')
+  const [rate, setRate] = useState('')
+  const [note, setNote] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    api.listTollVatRates().then(
+      list => {
+        if (!cancelled) setRates(list)
+      },
+      () => {
+        if (!cancelled) setRates([])
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const save = async () => {
+    const parsed = parseDecimalInput(rate)
+    if (!/^[A-Za-z]{2}$/.test(country.trim()) || parsed === null || parsed < 0 || parsed >= 100) {
+      onMessage({ kind: 'error', text: 'Podaj kod kraju (2 litery, np. RO) i stawkę VAT w % (0–99).' })
+      return
+    }
+    try {
+      setRates(
+        await api.upsertTollVatRate({
+          country: country.trim(),
+          ...(fragment.trim() !== '' ? { systemFragment: fragment.trim() } : {}),
+          ratePct: parsed,
+          ...(note.trim() !== '' ? { note: note.trim() } : {}),
+        }),
+      )
+      setCountry('')
+      setFragment('')
+      setRate('')
+      setNote('')
+      onMessage({ kind: 'ok', text: 'Stawka VAT zapisana — działa od razu we wszystkich trasach.' })
+    } catch (error) {
+      onMessage({ kind: 'error', text: error instanceof ApiError ? error.message : 'Nie udało się zapisać stawki VAT.' })
+    }
+  }
+
+  const remove = async (r: TollVatRateDto) => {
+    try {
+      setRates(await api.deleteTollVatRate(r.id))
+      onMessage({ kind: 'ok', text: `Stawka VAT ${r.country}${r.systemFragment !== '' ? ` „${r.systemFragment}”` : ''} usunięta.` })
+    } catch (error) {
+      onMessage({ kind: 'error', text: error instanceof ApiError ? error.message : 'Nie udało się usunąć stawki VAT.' })
+    }
+  }
+
+  const edit = (r: TollVatRateDto) => {
+    setCountry(r.country)
+    setFragment(r.systemFragment)
+    setRate(String(r.ratePct).replace('.', ','))
+    setNote(r.note ?? '')
+  }
+
+  return (
+    <section aria-label="VAT w opłatach drogowych" className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+      <h2 className="mb-1 text-base font-semibold text-slate-800">VAT w opłatach drogowych</h2>
+      <p className="mb-3 text-xs text-slate-500">
+        HERE podaje opłatę tak, jak pobiera ją operator — bez rozbicia na VAT. Kalkulator liczy opłaty netto: odejmuje stawkę
+        z tej tabeli. Stawka kraju (puste „systemy zawierające”) działa dla wszystkich jego opłat; stawka z fragmentem nazwy
+        — tylko dla systemów, których nazwa go zawiera (dłuższy fragment wygrywa). 0% = opłata bez VAT (podatek, opłata
+        publiczna). Opłaty zweryfikowane (z faktury) są już netto. Zmiana działa od razu we wszystkich trasach.
+      </p>
+      {rates === null ? (
+        <p className="mb-3 text-sm text-slate-500">Wczytuję…</p>
+      ) : (
+        <table className="mb-3 w-full text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 text-left text-xs uppercase text-slate-500">
+              <th className="py-1.5 pr-2 font-medium">Kraj</th>
+              <th className="py-1.5 pr-2 font-medium">Systemy zawierające</th>
+              <th className="py-1.5 pr-2 font-medium">VAT</th>
+              <th className="py-1.5 pr-2 font-medium">Notatka</th>
+              <th className="py-1.5 font-medium">Akcja</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rates.map(r => (
+              <tr key={r.id} className="border-b border-slate-100">
+                <td className="py-1 pr-2 font-medium text-slate-700">{r.country}</td>
+                <td className="py-1 pr-2 font-mono text-[11px] text-slate-700">
+                  {r.systemFragment === '' ? <span className="font-sans text-slate-400">cały kraj</span> : r.systemFragment}
+                </td>
+                <td className="py-1 pr-2 tabular-nums">{String(r.ratePct).replace('.', ',')}%</td>
+                <td className="py-1 pr-2 text-xs text-slate-500">
+                  {r.note ?? '—'}
+                  {r.updatedBy !== null && r.updatedBy !== 'start' && <span className="text-slate-400"> · {r.updatedBy}</span>}
+                </td>
+                <td className="py-1">
+                  <span className="flex gap-1">
+                    <button type="button" onClick={() => edit(r)} className="rounded border border-slate-300 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50">
+                      Zmień
+                    </button>
+                    <button type="button" onClick={() => void remove(r)} className="rounded border border-slate-300 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50">
+                      Usuń
+                    </button>
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <div className="flex flex-col gap-1">
+          <label htmlFor="vat-country" className="text-xs font-medium text-slate-600">
+            Kraj (kod)
+          </label>
+          <input
+            id="vat-country"
+            type="text"
+            maxLength={2}
+            value={country}
+            onChange={e => setCountry(e.target.value.toUpperCase())}
+            placeholder="np. RO"
+            className="rounded border border-slate-300 px-2 py-1.5 text-sm uppercase"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="vat-fragment" className="text-xs font-medium text-slate-600">
+            Systemy zawierające (opcjonalnie)
+          </label>
+          <input
+            id="vat-fragment"
+            type="text"
+            value={fragment}
+            onChange={e => setFragment(e.target.value)}
+            placeholder="puste = cały kraj"
+            className="rounded border border-slate-300 px-2 py-1.5 text-sm"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="vat-rate" className="text-xs font-medium text-slate-600">
+            VAT (%)
+          </label>
+          <input
+            id="vat-rate"
+            type="text"
+            inputMode="decimal"
+            value={rate}
+            onChange={e => setRate(e.target.value)}
+            placeholder="np. 19"
+            className="rounded border border-slate-300 px-2 py-1.5 text-sm"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="vat-note" className="text-xs font-medium text-slate-600">
+            Notatka
+          </label>
+          <input
+            id="vat-note"
+            type="text"
+            value={note}
+            onChange={e => setNote(e.target.value)}
+            placeholder="np. z faktury DKV"
+            className="rounded border border-slate-300 px-2 py-1.5 text-sm"
+          />
+        </div>
+      </div>
+      <button type="button" onClick={() => void save()} className="mt-2 rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-700">
+        Zapisz stawkę
+      </button>
+      <p className="mt-2 text-xs text-slate-500">Ten sam kraj i ten sam fragment nadpisuje stawkę.</p>
     </section>
   )
 }

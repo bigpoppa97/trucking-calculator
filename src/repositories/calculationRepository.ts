@@ -21,6 +21,8 @@ export interface CalculationSnapshot {
   }
   config: CalculatorConfig
   breakdown: CostBreakdown
+  /** Highways net of VAT (from 16.11.2026); absent = an older calculation with HERE's gross amounts. */
+  tollsNet?: boolean
 }
 
 export interface NewCalculation {

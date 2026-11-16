@@ -24,6 +24,8 @@ export interface TollSystemRule {
   updatedAt: string | null
   /** Last time a HERE fetch applied the rule; null = never matched. */
   lastMatchedAt: string | null
+  /** The amount the rule puts in is net (true) or includes VAT (16.11.2026; scale rules: false). */
+  amountNet: boolean
 }
 
 function toRule(row: TollSystemRuleRow): TollSystemRule {
@@ -37,6 +39,7 @@ function toRule(row: TollSystemRuleRow): TollSystemRule {
     updatedBy: row.updated_by,
     updatedAt: row.updated_at,
     lastMatchedAt: row.last_matched_at,
+    amountNet: row.amount_net === 1,
   }
 }
 
@@ -55,7 +58,7 @@ export class TollSystemRuleRepository {
 
   /** Same system + same gate filter overwrites; a new gate filter adds a rule. */
   async upsertBySystem(
-    input: { tollSystem: string; gateFilter?: string; ruleType: TollRuleType; value: number; note?: string },
+    input: { tollSystem: string; gateFilter?: string; ruleType: TollRuleType; value: number; note?: string; amountNet?: boolean },
     actor: string,
     now: string = new Date().toISOString(),
   ): Promise<TollSystemRule> {
@@ -65,6 +68,8 @@ export class TollSystemRuleRepository {
       rule_type: input.ruleType,
       value: input.value,
       note: input.note?.trim() || null,
+      // Per-gate prices are typed from net tariffs by default; a scale multiplies HERE's gross price.
+      amount_net: (input.amountNet ?? input.ruleType === 'replace_per_gate') ? 1 : 0,
       updated_by: actor,
       updated_at: now,
     }
@@ -76,6 +81,7 @@ export class TollSystemRuleRepository {
           rule_type: values.rule_type,
           value: values.value,
           note: values.note,
+          amount_net: values.amount_net,
           updated_by: values.updated_by,
           updated_at: values.updated_at,
         }),

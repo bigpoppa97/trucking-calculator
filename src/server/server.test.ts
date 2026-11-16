@@ -306,7 +306,7 @@ describe('API endpoints', () => {
       { lat: 48.0742, lon: 18.949, passThrough: true },
     ])
     const { fetched } = res.json() as { fetched: { warnings: string[] } }
-    expect(fetched.warnings.some(w => w.includes('Preferred waypoints applied: Chyżne (PL/SK), Šahy (SK/HU)'))).toBe(true)
+    expect(fetched.warnings.some(w => w.includes('Punkty trasy WAW-PRG: Chyżne (PL/SK), Šahy (SK/HU).'))).toBe(true)
   })
 
   it('shape refresh also honors stored waypoints', async () => {

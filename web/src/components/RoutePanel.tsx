@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { FetchedRouteDto, PlaceDto, RouteDetailsDto } from '../lib/types.js'
+import type { CountryTollVatDto, FetchedRouteDto, PlaceDto, RouteDetailsDto } from '../lib/types.js'
+import { vatLabel } from '../lib/tollVat.js'
 import { formatEur, formatKm } from '../lib/format.js'
 import { normalizeRouteInput, searchPlaces, titleCase, unknownStops } from '../lib/places.js'
 import { AddPlaceForm } from './AddPlaceForm.js'
@@ -187,15 +188,17 @@ export function RoutePanel({
           <div className="space-y-2">
             <RouteDataTable data={toDisplay(routeState.route)} />
             {/* Warnings of the last HERE toll check — details and "Przelicz" under the map. */}
-            <TollCheckWarnings warnings={routeState.route.tollCheck?.warnings ?? []} />
+            <TollCheckWarnings warnings={[...(routeState.route.tollCheck?.warnings ?? []), ...(routeState.route.tollVat?.warnings ?? [])]} />
           </div>
         )}
 
         {routeState.kind === 'fetched' && (
           <div className="space-y-3">
             <RouteDataTable data={toDisplayFetched(routeState.fetched)} />
-            <TollCheckWarnings warnings={routeState.fetched.tollCheck?.warnings ?? []} />
-            {routeState.fetched.tollCheck !== undefined && <TollCheckDetails check={routeState.fetched.tollCheck} />}
+            <TollCheckWarnings warnings={[...(routeState.fetched.tollCheck?.warnings ?? []), ...(routeState.fetched.tollVat?.warnings ?? [])]} />
+            {routeState.fetched.tollCheck !== undefined && (
+              <TollCheckDetails check={routeState.fetched.tollCheck} vat={routeState.fetched.tollVat?.items} />
+            )}
             {routeState.fetched.warnings.length > 0 && (
               <ul className="rounded bg-amber-50 px-3 py-2 text-xs text-amber-800">
                 {routeState.fetched.warnings.map(w => (
@@ -296,7 +299,18 @@ function UnknownStops({
 interface RouteDisplay {
   routeCode: string
   totalKm: number
-  rows: Array<{ country: string; km: number | null; toll: number | null; tollLabel: string }>
+  rows: Array<{ country: string; km: number | null; toll: number | null; gross: number | null; tollLabel: string }>
+}
+
+/** Tolls net of VAT (16.11.2026): the amount, the gross one when they differ, and what was taken out. */
+function tollCells(gross: number | undefined, vat: CountryTollVatDto | undefined, estimate: boolean) {
+  if (gross === undefined) return { toll: null, gross: null, tollLabel: 'brak — do uzupełnienia' }
+  const net = vat?.netEur ?? gross
+  return {
+    toll: net,
+    gross: Math.abs(gross - net) >= 0.005 ? gross : null,
+    tollLabel: estimate ? `szacunek · ${vatLabel(vat)}` : 'zweryfikowana (netto)',
+  }
 }
 
 function toDisplay(route: RouteDetailsDto): RouteDisplay {
@@ -309,8 +323,7 @@ function toDisplay(route: RouteDetailsDto): RouteDisplay {
       return {
         country,
         km: route.countryKm[country] ?? null,
-        toll: toll?.tollEur ?? null,
-        tollLabel: toll === undefined ? 'brak — do uzupełnienia' : toll.status === 'estimate' ? 'szacunek' : 'zweryfikowana',
+        ...tollCells(toll?.tollEur, route.tollVat?.countries[country], toll?.status === 'estimate'),
       }
     }),
   }
@@ -324,8 +337,7 @@ function toDisplayFetched(fetched: FetchedRouteDto): RouteDisplay {
     rows: [...countries].sort().map(country => ({
       country,
       km: fetched.countryKm[country] ?? null,
-      toll: fetched.tollEstimates[country] ?? null,
-      tollLabel: country in fetched.tollEstimates ? 'szacunek' : 'brak — do uzupełnienia',
+      ...tollCells(fetched.tollEstimates[country], fetched.tollVat?.countries[country], true),
     })),
   }
 }
@@ -342,7 +354,7 @@ function RouteDataTable({ data }: { data: RouteDisplay }) {
             <tr className="border-b border-slate-200 text-left text-xs uppercase text-slate-500">
               <th className="py-1 pr-2 font-medium">Kraj</th>
               <th className="py-1 pr-2 font-medium">Km</th>
-              <th className="py-1 pr-2 font-medium">Opłata</th>
+              <th className="py-1 pr-2 font-medium">Opłata netto</th>
               <th className="py-1 font-medium">Status opłaty</th>
             </tr>
           </thead>
@@ -353,6 +365,11 @@ function RouteDataTable({ data }: { data: RouteDisplay }) {
                 <td className="py-1 pr-2 tabular-nums">{row.km === null ? '—' : formatKm(row.km)}</td>
                 <td className="py-1 pr-2 tabular-nums" data-testid={`toll-${row.country}`}>
                   {row.toll === null ? '—' : formatEur(row.toll)}
+                  {row.gross !== null && (
+                    <span className="block text-[11px] text-slate-400" title="Kwota z HERE (z VAT)">
+                      brutto {formatEur(row.gross)}
+                    </span>
+                  )}
                 </td>
                 <td className="py-1 text-xs text-slate-500">{row.tollLabel}</td>
               </tr>

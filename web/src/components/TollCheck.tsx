@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { api, ApiError } from '../lib/api.js'
 import { formatEur, formatKm } from '../lib/format.js'
-import type { RouteDetailsDto, TollCheckDto, TollItemDto, TollRecalcChangeDto, TollRecalcResultDto } from '../lib/types.js'
+import { formatPct } from '../lib/tollVat.js'
+import type { RouteDetailsDto, TollCheckDto, TollItemDto, TollItemVatDto, TollRecalcChangeDto, TollRecalcResultDto } from '../lib/types.js'
 
 /**
  * Toll checks in the UI (27.10.2026):
@@ -49,12 +50,22 @@ interface TollGroup {
   gates: string[]
   prices: string[]
   coords: string[]
+  /** Net of VAT (16.11.2026) — only when the server's VAT view came along. */
+  netEur: number | null
+  vat: Set<string>
+}
+
+/** "VAT 22%", "bez VAT", "kwota z korekty — netto", "brak stawki VAT". */
+function itemVatText(vat: TollItemVatDto): string {
+  if (vat.source === 'rule-net') return 'kwota z korekty — netto'
+  if (vat.source === 'no-rate') return 'brak stawki VAT'
+  return vat.vatPct === null || vat.vatPct === 0 ? 'bez VAT' : `VAT ${formatPct(vat.vatPct)}%`
 }
 
 /** One row per country + system + rule — a gate rule shows as its own row. */
-export function groupTollItems(items: TollItemDto[]): TollGroup[] {
+export function groupTollItems(items: TollItemDto[], vat?: TollItemVatDto[]): TollGroup[] {
   const groups = new Map<string, TollGroup>()
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     const key = `${item.country}|${item.tollSystem}|${item.ruleId ?? '-'}`
     const group = groups.get(key) ?? {
       country: item.country,
@@ -67,6 +78,13 @@ export function groupTollItems(items: TollItemDto[]): TollGroup[] {
       gates: [],
       prices: [],
       coords: [],
+      netEur: vat === undefined ? null : 0,
+      vat: new Set<string>(),
+    }
+    const itemVat = vat?.[index]
+    if (itemVat !== undefined && group.netEur !== null) {
+      group.netEur += itemVat.netEur
+      group.vat.add(itemVatText(itemVat))
     }
     group.count += 1
     group.hereEur += item.hereEur
@@ -83,8 +101,9 @@ export function groupTollItems(items: TollItemDto[]): TollGroup[] {
   return [...groups.values()]
 }
 
-export function TollCheckDetails({ check, open = false }: { check: TollCheckDto; open?: boolean }) {
-  const groups = groupTollItems(check.items)
+export function TollCheckDetails({ check, vat, open = false }: { check: TollCheckDto; vat?: TollItemVatDto[] | undefined; open?: boolean }) {
+  // The VAT view lines up with the items only when it was made from this very check.
+  const groups = groupTollItems(check.items, vat?.length === check.items.length ? vat : undefined)
   return (
     <details open={open} className="text-xs text-slate-600">
       <summary className="cursor-pointer select-none text-slate-700">
@@ -128,6 +147,11 @@ export function TollCheckDetails({ check, open = false }: { check: TollCheckDto;
                 )}
                 {g.prices.length > 0 && <> · cena: {g.prices.slice(0, 4).join(', ')}</>}
               </div>
+              {g.netEur !== null && (
+                <div className="text-slate-600">
+                  {[...g.vat].join(' / ')} · netto <span className="font-medium tabular-nums">{formatEur(g.netEur)}</span>
+                </div>
+              )}
               <div>
                 {g.ruleId === null ? (
                   <span className="text-slate-400">bez reguły korekty</span>
@@ -204,7 +228,7 @@ export function RecalcTollsPanel({
         <RecalcSummary summary={state.result} />
       ) : (
         <>
-          {check !== null && <TollCheckDetails check={check} />}
+          {check !== null && <TollCheckDetails check={check} vat={route.tollVat?.items} />}
           {check === null && recalculable && (
             <p className="text-slate-500">
               Ta trasa nie była jeszcze sprawdzana po nowemu — przelicz, żeby zobaczyć szczegóły opłat i ostrzeżenia.

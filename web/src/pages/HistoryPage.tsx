@@ -140,7 +140,7 @@ function HistoryRow({ calc, expanded, onToggle }: { calc: CalculationDto; expand
               EUR/L, zużycie {String(snapshot.config.fuelConsumptionLPer100Km).replace('.', ',')} L/100km, inne{' '}
               {formatEur(snapshot.config.monthlyOverheadEur)}/mies.
             </p>
-            <CostBreakdownPanel breakdown={snapshot.breakdown} />
+            <CostBreakdownPanel breakdown={snapshot.breakdown} tollsNet={snapshot.tollsNet === true} />
           </td>
         </tr>
       )}

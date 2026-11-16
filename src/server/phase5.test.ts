@@ -290,3 +290,53 @@ describe('calculation history (frozen snapshots)', () => {
     expect(res.statusCode).toBe(400)
   })
 })
+
+describe('16.11.2026 — tolls net of VAT in the API', () => {
+  beforeEach(async () => {
+    await new RouteRepository(db).create({
+      routeCode: 'MXP-WAW',
+      totalKm: 1400,
+      kmSource: 'here',
+      createdBy: 'test',
+      countryKm: { IT: 300, PL: 400 },
+      tollCheck: {
+        checkedAt: '2026-11-16T09:00:00Z',
+        warnings: [],
+        items: [
+          { country: 'IT', tollSystem: 'AUTOSTRADE', gates: [], gateCoords: [], hereEur: 122, finalEur: 122, originalPrice: null, originalCurrency: null, ruleId: null, ruleSignature: null, ruleApplied: false },
+        ],
+      },
+      tolls: [
+        { country: 'IT', tollEur: 122, status: 'estimate' },
+        { country: 'PL', tollEur: 60, status: 'verified', verifiedBy: 'test', verifiedAt: '2026-11-01' },
+      ],
+    })
+  })
+
+  it('a saved calculation counts the highways net and says so', async () => {
+    const variants = (await injectDispatcher({ method: 'GET', url: '/api/fleet-variants' })).json() as { variants: Array<{ id: number }> }
+    const res = await injectDispatcher({
+      method: 'POST',
+      url: '/api/calculations',
+      payload: { routeCode: 'MXP-WAW', days: 2, drivers: 1, fleetVariantId: variants.variants[0]!.id, ferriesEur: 0, tunnelsEur: 0 },
+    })
+    expect(res.statusCode).toBe(201)
+    const { calculation } = res.json() as { calculation: SavedCalculation }
+    expect(calculation.snapshot.breakdown.highwaysEur).toBe(160) // IT 122 / 1,22 + PL 60 (verified = net)
+    expect(calculation.snapshot.tollsNet).toBe(true)
+  })
+
+  it('confirming an estimate stores the net amount shown; the rates are finance/admin-editable', async () => {
+    const res = await injectFinance({ method: 'POST', url: '/api/routes/MXP-WAW/tolls/IT/verify', payload: {} })
+    expect(getRoute(res.body).tolls.find(t => t.country === 'IT')).toMatchObject({ tollEur: 100, status: 'verified' })
+
+    expect((await injectDispatcher({ method: 'PUT', url: '/api/toll-vat-rates', payload: { country: 'RO', ratePct: 19 } })).statusCode).toBe(403)
+    const put = await injectFinance({ method: 'PUT', url: '/api/toll-vat-rates', payload: { country: 'ro', systemFragment: ' a1 ', ratePct: 19, note: 'test' } })
+    expect(put.statusCode).toBe(200)
+    const { rates } = put.json() as { rates: Array<{ id: number; country: string; systemFragment: string; ratePct: number; updatedBy: string }> }
+    const ro = rates.find(r => r.country === 'RO')!
+    expect(ro).toMatchObject({ systemFragment: 'A1', ratePct: 19, updatedBy: 'finance@test.local' })
+    const del = await injectFinance({ method: 'DELETE', url: `/api/toll-vat-rates/${ro.id}` })
+    expect((del.json() as { rates: unknown[] }).rates).toHaveLength(rates.length - 1)
+  })
+})

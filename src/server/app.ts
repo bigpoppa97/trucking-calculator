@@ -10,6 +10,7 @@ import { FleetVariantRepository } from '../repositories/fleetVariantRepository.j
 import { CalculationRepository } from '../repositories/calculationRepository.js'
 import { RouteRepository } from '../repositories/routeRepository.js'
 import { TollSystemRuleRepository } from '../repositories/tollSystemRuleRepository.js'
+import { TollVatRateRepository } from '../repositories/tollVatRateRepository.js'
 import { RouteWaypointRepository } from '../repositories/routeWaypointRepository.js'
 import { RouteFetchError, type FetchedRoute, type RouteFetchService } from '../here/routeFetchService.js'
 import { CalculationSaveError, CalculationService } from './calculationService.js'
@@ -277,8 +278,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       if (!route) {
         return reply.status(404).send({ error: { code: 'ROUTE_NOT_FOUND', message: 'Route not in database.' } })
       }
+      const country = request.params.country.toUpperCase()
+      // Confirming an estimate confirms the NET amount shown (16.11.2026): verified values are net.
+      const isEstimate = route.tolls.some(t => t.country === country && t.status === 'estimate')
+      const corrected = request.body.correctedTollEur ?? (isEstimate ? route.tollVat.countries[country]?.netEur : undefined)
       try {
-        await routeRepo.verifyToll(route.id, request.params.country.toUpperCase(), actor(request), request.body.correctedTollEur)
+        await routeRepo.verifyToll(route.id, country, actor(request), corrected)
       } catch {
         return reply
           .status(404)
@@ -386,6 +391,55 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // the wrong tariff. Finance/admin only, like the rest of the config.
   const tollRuleRepo = new TollSystemRuleRepository(deps.db)
 
+  // VAT inside HERE's toll prices (16.11.2026): country default + system-name
+  // exceptions. The calculator counts tolls net of it.
+  const vatRateRepo = new TollVatRateRepository(deps.db)
+
+  app.get('/api/toll-vat-rates', async (_request, reply) => {
+    return reply.send({ rates: await vatRateRepo.listAll() })
+  })
+
+  app.put<{ Body: { country: string; systemFragment?: string; ratePct: number; note?: string } }>(
+    '/api/toll-vat-rates',
+    {
+      preHandler: requireRole('finance', 'admin'),
+      schema: {
+        body: {
+          type: 'object',
+          properties: {
+            country: { type: 'string', pattern: '^[A-Za-z]{2}$' },
+            systemFragment: { type: 'string', maxLength: 100 },
+            ratePct: { type: 'number', minimum: 0, maximum: 99 },
+            note: { type: 'string', maxLength: 500 },
+          },
+          required: ['country', 'ratePct'],
+          additionalProperties: false,
+        },
+      },
+    },
+    async (request, reply) => {
+      await vatRateRepo.upsert(request.body, actor(request))
+      return reply.send({ rates: await vatRateRepo.listAll() })
+    },
+  )
+
+  app.delete<{ Params: { id: string } }>(
+    '/api/toll-vat-rates/:id',
+    {
+      preHandler: requireRole('finance', 'admin'),
+      schema: {
+        params: { type: 'object', properties: { id: { type: 'string', pattern: '^\\d+$' } }, required: ['id'] },
+      },
+    },
+    async (request, reply) => {
+      const deleted = await vatRateRepo.deleteById(Number(request.params.id))
+      if (!deleted) {
+        return reply.status(404).send({ error: { code: 'RATE_NOT_FOUND', message: 'Nie ma takiej stawki VAT.' } })
+      }
+      return reply.send({ rates: await vatRateRepo.listAll() })
+    },
+  )
+
   // Rules + the toll systems HERE actually returned on stored routes (with
   // their gate names), so a rule is typed from real names, not from memory.
   app.get('/api/toll-rules', async (_request, reply) => {
@@ -393,7 +447,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   })
 
   app.put<{
-    Body: { tollSystem: string; gateFilter?: string; ruleType: 'replace_per_gate' | 'scale'; value: number; note?: string }
+    Body: { tollSystem: string; gateFilter?: string; ruleType: 'replace_per_gate' | 'scale'; value: number; note?: string; amountNet?: boolean }
   }>(
     '/api/toll-rules',
     {
@@ -407,6 +461,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
             ruleType: { type: 'string', enum: ['replace_per_gate', 'scale'] },
             value: { type: 'number', exclusiveMinimum: 0 },
             note: { type: 'string', maxLength: 500 },
+            amountNet: { type: 'boolean' },
           },
           required: ['tollSystem', 'ruleType', 'value'],
           additionalProperties: false,

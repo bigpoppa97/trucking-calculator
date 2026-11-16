@@ -113,6 +113,20 @@ export interface TollSystemRulesTable {
   updated_by: string | null
   updated_at: string | null
   last_matched_at: ColumnType<string | null, string | null | undefined, string | null>
+  /** 1 = the rule's amount is net, 0 = it includes VAT (0018; scale rules: 0). */
+  amount_net: ColumnType<number, number | undefined, number>
+}
+
+/** VAT inside HERE's toll price, per country / toll-system fragment (0018). */
+export interface TollVatRatesTable {
+  id: Generated<number>
+  country: string // ISO alpha-2
+  /** '' = the country's default; otherwise a fragment of the toll-system name. */
+  system_fragment: ColumnType<string, string | undefined, string>
+  rate_pct: number
+  note: string | null
+  updated_by: string | null
+  updated_at: string | null
 }
 
 export interface RouteWaypointsTable {
@@ -399,6 +413,7 @@ export interface DB {
   users: UsersTable
   sessions: SessionsTable
   toll_system_rules: TollSystemRulesTable
+  toll_vat_rates: TollVatRatesTable
   route_waypoints: RouteWaypointsTable
 
   board_trucks: BoardTrucksTable

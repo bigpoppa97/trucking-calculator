@@ -177,10 +177,11 @@ export function CalculatorPage() {
   }
 
   const routeData = useMemo(() => {
+    // Tolls net of VAT (16.11.2026): the server's view; the stored amount when it is missing.
     if (routeState.kind === 'found') {
       const { route } = routeState
       const tolls: CountryToll[] = [
-        ...route.tolls.map(t => ({ country: t.country, tollEur: t.tollEur, status: t.status })),
+        ...route.tolls.map(t => ({ country: t.country, tollEur: route.tollVat?.countries[t.country]?.netEur ?? t.tollEur, status: t.status })),
         ...route.tollsPendingCountries.map(country => ({ country, tollEur: 0, status: 'missing' as const })),
       ]
       return { totalKm: route.totalKm, tolls }
@@ -190,7 +191,7 @@ export function CalculatorPage() {
       const tolls: CountryToll[] = [
         ...Object.entries(fetched.tollEstimates).map(([country, tollEur]) => ({
           country,
-          tollEur,
+          tollEur: fetched.tollVat?.countries[country]?.netEur ?? tollEur,
           status: 'estimate' as const,
         })),
         ...Object.keys(fetched.countryKm)

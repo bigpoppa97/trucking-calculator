@@ -84,6 +84,41 @@ export interface RouteDetailsDto {
   polylineSections: PolylineSectionDto[] | null
   /** Last HERE toll check (per-toll details + warnings); null/absent = never checked. */
   tollCheck?: TollCheckDto | null
+  /** Tolls net of VAT (16.11.2026), worked out by the server from the current rates. */
+  tollVat?: TollVatViewDto
+}
+
+/** VAT inside one HERE toll (same order as tollCheck.items) — src/here/tollVat.ts. */
+export interface TollItemVatDto {
+  /** VAT % taken out; null = none (a net rule amount, or no rate known). */
+  vatPct: number | null
+  netEur: number
+  source: 'rate' | 'rule-net' | 'no-rate'
+}
+
+export interface CountryTollVatDto {
+  netEur: number
+  vatEur: number
+  basis: 'verified' | 'items' | 'country-rate' | 'no-rate'
+  /** Single VAT % of the country's tolls; null when mixed / none. */
+  vatPct: number | null
+}
+
+export interface TollVatViewDto {
+  countries: Record<string, CountryTollVatDto>
+  items: TollItemVatDto[]
+  warnings: string[]
+}
+
+/** VAT inside HERE's toll prices: '' fragment = the country's default (16.11.2026). */
+export interface TollVatRateDto {
+  id: number
+  country: string
+  systemFragment: string
+  ratePct: number
+  note: string | null
+  updatedBy: string | null
+  updatedAt: string | null
 }
 
 /** One HERE toll (fare) as counted in the estimate (src/here/tollChecks.ts). */
@@ -183,6 +218,8 @@ export interface FetchedRouteDto {
   fetchedAt: string
   warnings: string[]
   tollCheck?: TollCheckDto
+  /** Tolls net of VAT (16.11.2026) — display and calculation; not sent back on save. */
+  tollVat?: TollVatViewDto
 }
 
 import type { CostBreakdown, DriverCount } from '@domain'
@@ -201,6 +238,8 @@ export interface CalculationSnapshotDto {
   }
   config: CalculatorConfig
   breakdown: CostBreakdown
+  /** Highways net of VAT (16.11.2026); absent = older calculation with gross tolls. */
+  tollsNet?: boolean
 }
 
 export interface CalculationDto {
@@ -243,6 +282,8 @@ export interface TollSystemRuleDto {
   updatedAt: string | null
   /** Last time a HERE fetch applied the rule; null = never. */
   lastMatchedAt?: string | null
+  /** The rule's amount is net (16.11.2026; scale rules: false = with VAT). */
+  amountNet?: boolean
 }
 
 export interface UserDto {

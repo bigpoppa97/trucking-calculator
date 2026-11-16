@@ -8,6 +8,7 @@ import { PlaceDirectory } from '../repositories/placeDirectory.js'
 import { ConfigRepository } from '../repositories/configRepository.js'
 import { RouteRepository } from '../repositories/routeRepository.js'
 import { TollSystemRuleRepository } from '../repositories/tollSystemRuleRepository.js'
+import { RouteWaypointRepository } from '../repositories/routeWaypointRepository.js'
 import { planGapFill, RouteFetchError, RouteFetchService } from './routeFetchService.js'
 import type { HereRouteRequest, HereRouteResponse } from './hereRoutingClient.js'
 
@@ -640,5 +641,62 @@ describe('migration 0015 — rules keep their data, one rule per system + gate',
       ['', 165],
       ['Świecko', 42],
     ])
+  })
+})
+
+describe('16.11.2026 — preferred crossings on every leg, also the other way', () => {
+  const CHYZNE = { lat: 49.4053, lon: 19.7204, passThrough: true }
+  const SAHY = { lat: 48.0742, lon: 18.949, passThrough: true }
+  const BUD = { lat: 47.4369, lon: 19.2556 }
+  const VIE = { lat: 48.1103, lon: 16.5697 }
+
+  function service(): RouteFetchService {
+    requests = []
+    return new RouteFetchService({
+      client: {
+        fetchRoute: async (req: HereRouteRequest) => {
+          requests.push(req)
+          return fakeResponse()
+        },
+      },
+      airports: new AirportRepository(db),
+      routes: new RouteRepository(db),
+      config: new ConfigRepository(db),
+      waypoints: new RouteWaypointRepository(db),
+      now: () => '2026-11-16T10:00:00.000Z',
+    })
+  }
+
+  beforeEach(async () => {
+    await new AirportRepository(db).upsertMany([
+      { iata: 'BUD', name: 'Budapest', city: 'Budapest', country: 'HU', ...BUD },
+      { iata: 'VIE', name: 'Vienna', city: 'Vienna', country: 'AT', ...VIE },
+    ])
+  })
+
+  it('a longer route takes the points of its pair on that leg (WAW-BUD → Chyżne, Šahy before BUD)', async () => {
+    const fetched = await service().fetchNewRoute('WAW-BUD-VIE-PRG')
+    expect(requests[0]?.via).toEqual([CHYZNE, SAHY, BUD, VIE])
+    expect(fetched.warnings).toContain('Punkty trasy WAW-BUD: Chyżne (PL/SK), Šahy (SK/HU).')
+  })
+
+  it('a pair without points takes the reverse pair in reverse order — also a two-stop route', async () => {
+    const back = await service().fetchNewRoute('BUD-WAW')
+    expect(requests[0]?.via).toEqual([SAHY, CHYZNE])
+    expect(back.warnings).toContain('Punkty trasy BUD-WAW (z WAW-BUD, odwrotnie): Šahy (SK/HU), Chyżne (PL/SK).')
+
+    await service().fetchNewRoute('PRG-BUD-WAW')
+    expect(requests[0]?.via).toEqual([BUD, SAHY, CHYZNE])
+  })
+
+  it('points of the whole code win; a pair with its own points does not take the reverse ones', async () => {
+    const repo = new RouteWaypointRepository(db)
+    await repo.replaceForRoute('WAW-BUD-VIE-PRG', [{ seq: 1, name: 'Zwardoń', lat: 49.5, lon: 18.97 }])
+    await service().fetchNewRoute('WAW-BUD-VIE-PRG')
+    expect(requests[0]?.via).toEqual([{ lat: 49.5, lon: 18.97, passThrough: true }, BUD, VIE])
+
+    await repo.replaceForRoute('BUD-WAW', [{ seq: 1, name: 'Barwinek', lat: 49.43, lon: 21.7 }])
+    await service().fetchNewRoute('PRG-BUD-WAW')
+    expect(requests[0]?.via).toEqual([BUD, { lat: 49.43, lon: 21.7, passThrough: true }])
   })
 })

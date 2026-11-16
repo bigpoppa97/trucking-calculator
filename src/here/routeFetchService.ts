@@ -6,6 +6,7 @@ import type { RouteWaypointRepository } from '../repositories/routeWaypointRepos
 import type { TollSystemRule, TollSystemRuleRepository } from '../repositories/tollSystemRuleRepository.js'
 import { ROUTE_CODE_REGEX } from '../repositories/routeRepository.js'
 import type { HerePlace, HereRoutingClient, TollVehicleProfile } from './hereRoutingClient.js'
+import { tollVatView, type TollVatView } from './tollVat.js'
 import { parseHereRoute, type ParsedHereRoute, type RoutePolylineSection } from './routeParser.js'
 import {
   computeTollRateBaseline,
@@ -50,6 +51,8 @@ export interface FetchedRoute {
   warnings: string[]
   /** Per-toll details + check warnings (unmatched systems, €/km band). */
   tollCheck?: TollCheck
+  /** Tolls net of VAT (16.11.2026) — display + calculation only; not sent back on save. */
+  tollVat?: TollVatView
 }
 
 /** One country's toll before/after a "Przelicz opłaty z HERE". */
@@ -169,21 +172,45 @@ export class RouteFetchService {
   constructor(private readonly deps: RouteFetchServiceDeps) {}
 
   /**
-   * One ordered via chain: intermediate airport stops (implicit seq
-   * (index+1)*1000) merged with company-preferred waypoints by their seq.
-   * Waypoints ride as pass-through — they bend the route onto the preferred
-   * corridor without stopping it or splitting sections.
+   * One ordered via chain: intermediate stops (implicit seq (index+1)*1000)
+   * merged with company-preferred waypoints. Waypoints ride as pass-through —
+   * they bend the route onto the preferred corridor without stopping it or
+   * splitting sections.
+   *
+   * Which waypoints (16.11.2026): the ones stored for the whole code win.
+   * Without them, each leg between two stops takes the points of its pair
+   * (WAW-BUD-VIE-PRG: WAW-BUD's on WAW → BUD, BUD-VIE's on BUD → VIE …); a
+   * pair without its own points takes the reverse pair's, in reverse order
+   * (BUD → WAW through Šahy, then Chyżne). Leg i's points get seqs
+   * i*1000+1, +2 … — between its two stops.
    */
-  private async buildViaChain(code: string, intermediates: HerePlace[]): Promise<{ via: HerePlace[]; waypointNames: string[] }> {
-    const waypoints = (await this.deps.waypoints?.listByRoute(code)) ?? []
-    const entries = [
-      ...intermediates.map((place, i) => ({ seq: (i + 1) * 1000, place })),
-      ...waypoints.map(wp => ({ seq: wp.seq, place: { lat: wp.lat, lon: wp.lon, passThrough: true } })),
-    ]
-    return {
-      via: entries.sort((a, b) => a.seq - b.seq).map(e => e.place),
-      waypointNames: waypoints.map(wp => wp.name),
+  private async buildViaChain(code: string, stops: string[], intermediates: HerePlace[]): Promise<{ via: HerePlace[]; applied: string[] }> {
+    const store = this.deps.waypoints
+    const entries = intermediates.map((place, i) => ({ seq: (i + 1) * 1000, place }))
+    const pass = (wp: { lat: number; lon: number }): HerePlace => ({ lat: wp.lat, lon: wp.lon, passThrough: true })
+    const applied: string[] = []
+    const own = (await store?.listByRoute(code)) ?? []
+    if (own.length > 0) {
+      entries.push(...own.map(wp => ({ seq: wp.seq, place: pass(wp) })))
+      applied.push(`Punkty trasy ${code}: ${own.map(wp => wp.name).join(', ')}.`)
+    } else if (store) {
+      for (let i = 0; i + 1 < stops.length; i++) {
+        const [from, to] = [stops[i]!, stops[i + 1]!]
+        if (from === to) continue
+        const pair = `${from}-${to}`
+        // A two-stop route already looked up its own code above.
+        let points = pair === code ? [] : await store.listByRoute(pair)
+        let note = ''
+        if (points.length === 0) {
+          points = [...(await store.listByRoute(`${to}-${from}`))].reverse()
+          note = ` (z ${to}-${from}, odwrotnie)`
+        }
+        if (points.length === 0) continue
+        points.forEach((wp, k) => entries.push({ seq: i * 1000 + 1 + k, place: pass(wp) }))
+        applied.push(`Punkty trasy ${pair}${note}: ${points.map(wp => wp.name).join(', ')}.`)
+      }
     }
+    return { via: entries.sort((a, b) => a.seq - b.seq).map(e => e.place), applied }
   }
 
   /** Coordinates for each stop (airport or dictionary place), in order — fails before any HERE call. */
@@ -212,7 +239,7 @@ export class RouteFetchService {
   ): Promise<{ parsed: ParsedHereRoute; profile: TollVehicleProfile; waypointNames: string[] }> {
     const places = await this.resolvePlaces(stops)
     const profile = await this.deps.config.getTollVehicleProfile()
-    const { via, waypointNames } = await this.buildViaChain(code, places.slice(1, -1))
+    const { via, applied: waypointNames } = await this.buildViaChain(code, stops, places.slice(1, -1))
 
     try {
       const response = await this.deps.client.fetchRoute({
@@ -284,9 +311,7 @@ export class RouteFetchService {
     const { parsed, profile, waypointNames } = await this.queryHere(code, stops, rules)
 
     const warnings = [...parsed.warnings]
-    if (waypointNames.length > 0) {
-      warnings.push(`Preferred waypoints applied: ${waypointNames.join(', ')}.`)
-    }
+    warnings.push(...waypointNames)
     const { tollEstimates, defaulted } = withBalticDefaults(parsed.countryKm, parsed.tollEstimates)
     warnings.push(...defaulted.map(balticWarning))
     const tollCheck = await this.buildTollCheck(parsed, parsed.countryKm)
@@ -302,6 +327,11 @@ export class RouteFetchService {
       fetchedAt: this.now(),
       warnings,
       tollCheck,
+      tollVat: tollVatView(
+        Object.entries(tollEstimates).map(([country, tollEur]) => ({ country, tollEur, status: 'estimate' as const })),
+        tollCheck,
+        await this.deps.routes.vatContext(),
+      ),
     }
   }
 
@@ -344,9 +374,7 @@ export class RouteFetchService {
     const rules = (await this.deps.tollRules?.listAll()) ?? []
     const { parsed, profile, waypointNames } = await this.queryHere(code, route.stops, rules)
     const warnings = [...parsed.warnings]
-    if (waypointNames.length > 0) {
-      warnings.push(`Preferred waypoints applied: ${waypointNames.join(', ')}.`)
-    }
+    warnings.push(...waypointNames)
 
     // Baltic defaults judged against the km the route will have after the fill.
     const { tollEstimates, defaulted } = withBalticDefaults(
@@ -443,9 +471,7 @@ export class RouteFetchService {
     const rules = (await this.deps.tollRules?.listAll()) ?? []
     const { parsed, profile, waypointNames } = await this.queryHere(code, route.stops, rules)
     const warnings = [...parsed.warnings]
-    if (waypointNames.length > 0) {
-      warnings.push(`Preferred waypoints applied: ${waypointNames.join(', ')}.`)
-    }
+    warnings.push(...waypointNames)
     const countryKm = { ...parsed.countryKm, ...route.countryKm }
     const { tollEstimates, defaulted } = withBalticDefaults(countryKm, parsed.tollEstimates)
     warnings.push(...defaulted.map(balticWarning))

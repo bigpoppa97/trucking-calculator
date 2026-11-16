@@ -6,10 +6,11 @@ import { formatEur, formatPercent } from '../lib/format.js'
  * one row per §2.1 component, total, optional P&L. Estimate-based and
  * missing tolls are flagged visibly (PRD §4.3).
  */
-export function CostBreakdownPanel({ breakdown }: { breakdown: CostBreakdown }) {
+export function CostBreakdownPanel({ breakdown, tollsNet = true }: { breakdown: CostBreakdown; tollsNet?: boolean }) {
   const rows: Array<{ label: string; value: number }> = [
     { label: 'Paliwo', value: breakdown.fuelEur },
-    { label: 'Autostrady (opłaty)', value: breakdown.highwaysEur },
+    // Net of VAT since 16.11.2026; older saved calculations keep HERE's gross amounts.
+    { label: tollsNet ? 'Autostrady (opłaty netto)' : 'Autostrady (opłaty brutto)', value: breakdown.highwaysEur },
     { label: 'Tabor', value: breakdown.fleetEur },
     { label: 'Kierowcy', value: breakdown.driversEur },
     { label: 'Inne (koszty stałe)', value: breakdown.overheadEur },

@@ -41,10 +41,10 @@ export interface CalculationServiceDeps {
 }
 
 /** Route tolls → domain tolls: verified/estimate rows plus explicit 'missing'
- *  entries for driven countries without a toll value. */
+ *  entries for driven countries without a toll value. Net of VAT (16.11.2026). */
 export function routeTollsToDomain(route: RouteDetails): CountryToll[] {
   return [
-    ...route.tolls.map(t => ({ country: t.country, tollEur: t.tollEur, status: t.status })),
+    ...route.tolls.map(t => ({ country: t.country, tollEur: route.tollVat.countries[t.country]?.netEur ?? t.tollEur, status: t.status })),
     ...route.tollsPendingCountries.map(country => ({ country, tollEur: 0, status: 'missing' as const })),
   ]
 }
@@ -93,6 +93,7 @@ export class CalculationService {
       },
       config,
       breakdown: result.breakdown,
+      tollsNet: true,
     }
 
     const id = await this.deps.calculations.create({

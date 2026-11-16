@@ -2,6 +2,7 @@ import type { Kysely, Transaction } from 'kysely'
 import type { DB, KmSource, TollStatusDb } from '../db/schema.js'
 import type { RoutePolylineSection } from '../here/routeParser.js'
 import { sanitizeTollCheck, type TollCheck } from '../here/tollChecks.js'
+import { loadVatContext, tollVatView, type TollVatView, type VatContext } from '../here/tollVat.js'
 
 /**
  * Route ID format (PRD §3.1, widened 09.11.2026): hyphen-separated stop codes,
@@ -41,6 +42,8 @@ export interface RouteDetails {
   polylineSections: RoutePolylineSection[] | null
   /** Last HERE toll check (per-toll details + warnings); null = never checked. */
   tollCheck: TollCheck | null
+  /** Tolls net of VAT (16.11.2026), worked out on read from the current rates — never stored. */
+  tollVat: TollVatView
 }
 
 export interface NewRouteInput {
@@ -429,6 +432,7 @@ export class RouteRepository {
 
     const tollCountries = new Set(tolls.map(t => t.country))
     const tollsPendingCountries = Object.keys(countryKm).filter(c => !tollCountries.has(c))
+    const tollCheck = parseTollCheck(row.toll_check)
 
     return {
       id: row.id,
@@ -446,8 +450,14 @@ export class RouteRepository {
       tollsPendingCountries,
       polylineSections:
         row.polyline_encoded === null ? null : (JSON.parse(row.polyline_encoded) as RoutePolylineSection[]),
-      tollCheck: parseTollCheck(row.toll_check),
+      tollCheck,
+      tollVat: tollVatView(tolls, tollCheck, await this.vatContext()),
     }
+  }
+
+  /** VAT rates + correction rules whose amount includes VAT (tolls net of VAT, 16.11.2026). */
+  async vatContext(): Promise<VatContext> {
+    return loadVatContext(this.db)
   }
 }
 

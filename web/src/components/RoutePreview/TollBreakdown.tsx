@@ -13,7 +13,7 @@ const FLAGS: Record<string, string> = {
   FR: '🇫🇷', NL: '🇳🇱', BE: '🇧🇪', CH: '🇨🇭', ES: '🇪🇸',
   IT: '🇮🇹', RO: '🇷🇴', HR: '🇭🇷', SI: '🇸🇮', BG: '🇧🇬',
   RS: '🇷🇸', SE: '🇸🇪', DK: '🇩🇰', NO: '🇳🇴', FI: '🇫🇮',
-  GB: '🇬🇧', IE: '🇮🇪', PT: '🇵🇹', GR: '🇬🇷', UA: '🇺🇦',
+  GB: '🇬🇧', IE: '🇮🇪', PT: '🇵🇹', GR: '🇬🇷', UA: '🇺🇦', LU: '🇱🇺',
 }
 
 const NAMES_PL: Record<string, string> = {
@@ -22,7 +22,7 @@ const NAMES_PL: Record<string, string> = {
   FR: 'Francja', NL: 'Holandia', BE: 'Belgia', CH: 'Szwajcaria', ES: 'Hiszpania',
   IT: 'Włochy', RO: 'Rumunia', HR: 'Chorwacja', SI: 'Słowenia', BG: 'Bułgaria',
   RS: 'Serbia', SE: 'Szwecja', DK: 'Dania', NO: 'Norwegia', FI: 'Finlandia',
-  GB: 'Wielka Brytania', IE: 'Irlandia', PT: 'Portugalia', GR: 'Grecja', UA: 'Ukraina',
+  GB: 'Wielka Brytania', IE: 'Irlandia', PT: 'Portugalia', GR: 'Grecja', UA: 'Ukraina', LU: 'Luksemburg',
 }
 
 export interface TollBreakdownRow {
@@ -39,7 +39,9 @@ export function TollBreakdown({ rows, footer }: { rows: TollBreakdownRow[]; foot
   return (
     <section aria-label="Autostrady — podział na kraje" className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
       <div className="mb-3 flex items-baseline justify-between">
-        <h3 className="text-base font-semibold text-slate-800">Autostrady</h3>
+        <h3 className="text-base font-semibold text-slate-800">
+          Autostrady <span className="text-xs font-normal text-slate-500">netto</span>
+        </h3>
         <span className="text-base font-bold text-slate-900">{formatEur(total)}</span>
       </div>
 
