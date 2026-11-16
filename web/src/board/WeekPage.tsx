@@ -931,8 +931,7 @@ export function FreeAtDialog({ plate, spot, onClose, onSaved }: { plate: string;
             {corrected && (
               <span className="text-[#545B63]">
                 {' '}
-                · wolny od <span className="font-mono">{dmTime(spot.date, spot.time)}</span> wpisał {spot.correctedBy}
-                {spot.correctedAt ? `, ${stamp(spot.correctedAt)}` : ''}
+                · wolny od <span className="font-mono">{dmTime(spot.date, spot.time)}</span>
               </span>
             )}
           </p>
@@ -946,10 +945,6 @@ export function FreeAtDialog({ plate, spot, onClose, onSaved }: { plate: string;
               <input type="time" value={time} onChange={e => setTime(e.target.value)} className="h-11 rounded-lg border border-[#C9CEC6] px-2 font-normal" />
             </label>
           </div>
-          <p className="text-xs text-[#545B63]">
-            Od tej chwili auto jest wolne na nowe zlecenie. Godzina zostaje, dopóki nie zmieni się {spot.relay ? 'przepinka' : 'rozładunek'} tego zlecenia —
-            wtedy wraca godzina {spot.relay ? 'przepinki' : 'rozładunku'}.
-          </p>
           {error && (
             <p role="alert" className="rounded bg-red-50 px-3 py-2 text-red-800">
               {error}
