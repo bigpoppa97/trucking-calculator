@@ -17,6 +17,8 @@ import type {
   TollRuleType,
   TollSystemRuleDto,
   TollVatRateDto,
+  FerryDto,
+  FerryInputDto,
   UserDto,
   UserRole,
 } from './types.js'
@@ -331,6 +333,24 @@ export const api = {
   },
 
   // --- VAT inside HERE's toll prices (16.11.2026, config screen) ---
+
+  // --- Ferry connections (02.12.2026) ---
+
+  async listFerries(): Promise<FerryDto[]> {
+    return (await request<{ ferries: FerryDto[] }>('GET', '/api/ferries')).ferries
+  },
+
+  async createFerry(input: FerryInputDto): Promise<FerryDto[]> {
+    return (await request<{ ferries: FerryDto[] }>('POST', '/api/ferries', input)).ferries
+  },
+
+  async updateFerry(id: number, input: FerryInputDto): Promise<FerryDto[]> {
+    return (await request<{ ferries: FerryDto[] }>('PUT', `/api/ferries/${id}`, input)).ferries
+  },
+
+  async deleteFerry(id: number): Promise<FerryDto[]> {
+    return (await request<{ ferries: FerryDto[] }>('DELETE', `/api/ferries/${id}`)).ferries
+  },
 
   async listTollVatRates(): Promise<TollVatRateDto[]> {
     return (await request<{ rates: TollVatRateDto[] }>('GET', '/api/toll-vat-rates')).rates

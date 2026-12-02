@@ -7,6 +7,7 @@ import type { TollSystemRule, TollSystemRuleRepository } from '../repositories/t
 import { ROUTE_CODE_REGEX } from '../repositories/routeRepository.js'
 import type { HerePlace, HereRoutingClient, TollVehicleProfile } from './hereRoutingClient.js'
 import { tollVatView, type TollVatView } from './tollVat.js'
+import { hasFerry, routeRoadLegs, routeStops } from '../domain/ferry.js'
 import { parseHereRoute, type ParsedHereRoute, type RoutePolylineSection } from './routeParser.js'
 import {
   computeTollRateBaseline,
@@ -151,6 +152,28 @@ function withBalticDefaults(
 const balticWarning = (country: string): string =>
   `${country}: time-based truck charge defaulted to €0 (period pass assumed) — override manually if needed.`
 
+const round1 = (n: number): number => Math.round(n * 10) / 10
+const round2 = (n: number): number => Math.round(n * 100) / 100
+
+/** Road legs of a ferry route added up into one route (02.12.2026). */
+export function mergeParsedLegs(legs: ParsedHereRoute[]): ParsedHereRoute {
+  const countryKm: Record<string, number> = {}
+  const tollEstimates: Record<string, number> = {}
+  for (const leg of legs) {
+    for (const [c, km] of Object.entries(leg.countryKm)) countryKm[c] = round1((countryKm[c] ?? 0) + km)
+    for (const [c, eur] of Object.entries(leg.tollEstimates)) tollEstimates[c] = round2((tollEstimates[c] ?? 0) + eur)
+  }
+  return {
+    totalKm: round1(legs.reduce((sum, leg) => sum + leg.totalKm, 0)),
+    countryKm,
+    tollEstimates,
+    tollItems: legs.flatMap(leg => leg.tollItems),
+    matchedRuleIds: [...new Set(legs.flatMap(leg => leg.matchedRuleIds))],
+    sections: legs.flatMap(leg => leg.sections),
+    warnings: legs.flatMap(leg => leg.warnings),
+  }
+}
+
 export interface RouteFetchServiceDeps {
   client: Pick<HereRoutingClient, 'fetchRoute'>
   airports: AirportRepository
@@ -231,8 +254,35 @@ export class RouteFetchService {
     return places
   }
 
-  /** ONE HERE request for the given stops (+ stored waypoints), parsed. */
+  /**
+   * HERE for a route code. A code with a ferry (WAW-DUNK~ROSL-DUB, 02.12.2026)
+   * is driven as its road legs — WAW → DUNK and ROSL → DUB, one request each,
+   * each with its own preferred crossings — and the legs are added up into
+   * one route: km, km per country, tolls, toll details and the shape. The
+   * sea crossing itself is never asked about (its km and price come from the
+   * ferry table). A code without a ferry is one request, as before.
+   */
   private async queryHere(
+    code: string,
+    stops: string[],
+    rules: TollSystemRule[],
+  ): Promise<{ parsed: ParsedHereRoute; profile: TollVehicleProfile; waypointNames: string[] }> {
+    if (!hasFerry(code)) return this.queryHereLeg(code, stops, rules)
+    const legs = routeRoadLegs(code)
+    if (legs.length === 0) {
+      throw new RouteFetchError('INVALID_ROUTE_CODE', 'Trasa z promem musi mieć dojazd do portu albo dalszą jazdę z portu.')
+    }
+    const results = []
+    for (const leg of legs) results.push(await this.queryHereLeg(leg.join('-'), leg, rules))
+    return {
+      parsed: mergeParsedLegs(results.map(r => r.parsed)),
+      profile: results[0]!.profile,
+      waypointNames: results.flatMap(r => r.waypointNames),
+    }
+  }
+
+  /** ONE HERE request for the given stops (+ stored waypoints), parsed. */
+  private async queryHereLeg(
     code: string,
     stops: string[],
     rules: TollSystemRule[],
@@ -306,7 +356,7 @@ export class RouteFetchService {
       )
     }
 
-    const stops = code.split('-')
+    const stops = routeStops(code)
     const rules = (await this.deps.tollRules?.listAll()) ?? []
     const { parsed, profile, waypointNames } = await this.queryHere(code, stops, rules)
 

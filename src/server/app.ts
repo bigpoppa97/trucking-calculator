@@ -11,6 +11,7 @@ import { CalculationRepository } from '../repositories/calculationRepository.js'
 import { RouteRepository } from '../repositories/routeRepository.js'
 import { TollSystemRuleRepository } from '../repositories/tollSystemRuleRepository.js'
 import { TollVatRateRepository } from '../repositories/tollVatRateRepository.js'
+import { FerryError, FerryRepository, type FerryInput } from '../repositories/ferryRepository.js'
 import { RouteWaypointRepository } from '../repositories/routeWaypointRepository.js'
 import { RouteFetchError, type FetchedRoute, type RouteFetchService } from '../here/routeFetchService.js'
 import { CalculationSaveError, CalculationService } from './calculationService.js'
@@ -437,6 +438,77 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         return reply.status(404).send({ error: { code: 'RATE_NOT_FOUND', message: 'Nie ma takiej stawki VAT.' } })
       }
       return reply.send({ rates: await vatRateRepo.listAll() })
+    },
+  )
+
+  // Ferry connections (02.12.2026, Konfiguracja → Promy): ports, sea km and
+  // price of a crossing, both ways. Everyone reads (calculator dropdown);
+  // finance/admin edit, like the rest of the config.
+  const ferryRepo = new FerryRepository(deps.db)
+  const FERRY_BODY_SCHEMA = {
+    type: 'object',
+    properties: {
+      portA: { type: 'string', pattern: '^[A-Za-z0-9]{2,12}$' },
+      portB: { type: 'string', pattern: '^[A-Za-z0-9]{2,12}$' },
+      name: { type: 'string', maxLength: 100 },
+      seaKm: { type: 'number', exclusiveMinimum: 0, maximum: 5000 },
+      costEur: { type: ['number', 'null'], minimum: 0, maximum: 100000 },
+      note: { type: 'string', maxLength: 500 },
+    },
+    required: ['portA', 'portB', 'seaKm', 'costEur'],
+    additionalProperties: false,
+  } as const
+  const ferryErrorStatus = (error: FerryError): number => (error.code === 'NOT_FOUND' ? 404 : error.code === 'DUPLICATE' ? 409 : 400)
+
+  app.get('/api/ferries', async (_request, reply) => {
+    return reply.send({ ferries: await ferryRepo.listAll() })
+  })
+
+  app.post<{ Body: FerryInput }>(
+    '/api/ferries',
+    { preHandler: requireRole('finance', 'admin'), schema: { body: FERRY_BODY_SCHEMA } },
+    async (request, reply) => {
+      try {
+        await ferryRepo.create(request.body, actor(request))
+      } catch (error) {
+        if (error instanceof FerryError) return reply.status(ferryErrorStatus(error)).send({ error: { code: error.code, message: error.message } })
+        throw error
+      }
+      return reply.status(201).send({ ferries: await ferryRepo.listAll() })
+    },
+  )
+
+  app.put<{ Params: { id: string }; Body: FerryInput }>(
+    '/api/ferries/:id',
+    {
+      preHandler: requireRole('finance', 'admin'),
+      schema: {
+        params: { type: 'object', properties: { id: { type: 'string', pattern: '^\\d+$' } }, required: ['id'] },
+        body: FERRY_BODY_SCHEMA,
+      },
+    },
+    async (request, reply) => {
+      try {
+        await ferryRepo.update(Number(request.params.id), request.body, actor(request))
+      } catch (error) {
+        if (error instanceof FerryError) return reply.status(ferryErrorStatus(error)).send({ error: { code: error.code, message: error.message } })
+        throw error
+      }
+      return reply.send({ ferries: await ferryRepo.listAll() })
+    },
+  )
+
+  app.delete<{ Params: { id: string } }>(
+    '/api/ferries/:id',
+    {
+      preHandler: requireRole('finance', 'admin'),
+      schema: { params: { type: 'object', properties: { id: { type: 'string', pattern: '^\\d+$' } }, required: ['id'] } },
+    },
+    async (request, reply) => {
+      if (!(await ferryRepo.deleteById(Number(request.params.id)))) {
+        return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Nie ma takiego połączenia.' } })
+      }
+      return reply.send({ ferries: await ferryRepo.listAll() })
     },
   )
 

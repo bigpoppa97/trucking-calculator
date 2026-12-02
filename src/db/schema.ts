@@ -129,6 +129,21 @@ export interface TollVatRatesTable {
   updated_at: string | null
 }
 
+/** Ferry connections (02.12.2026, migration 0019) — both ways, same km and price. */
+export interface FerryConnectionsTable {
+  id: Generated<number>
+  /** Place codes (board_places) of the two ports. */
+  port_a: string
+  port_b: string
+  name: string
+  sea_km: number
+  /** EUR net per crossing; null = price not set yet. */
+  cost_eur: number | null
+  note: string | null
+  updated_by: string | null
+  updated_at: string | null
+}
+
 export interface RouteWaypointsTable {
   id: Generated<number>
   route_code: string // by CODE, not FK — definable before the route is fetched
@@ -414,6 +429,7 @@ export interface DB {
   sessions: SessionsTable
   toll_system_rules: TollSystemRulesTable
   toll_vat_rates: TollVatRatesTable
+  ferry_connections: FerryConnectionsTable
   route_waypoints: RouteWaypointsTable
 
   board_trucks: BoardTrucksTable

@@ -3,13 +3,16 @@ import type { DB, KmSource, TollStatusDb } from '../db/schema.js'
 import type { RoutePolylineSection } from '../here/routeParser.js'
 import { sanitizeTollCheck, type TollCheck } from '../here/tollChecks.js'
 import { loadVatContext, tollVatView, type TollVatView, type VatContext } from '../here/tollVat.js'
+import { routeStops } from '../domain/ferry.js'
 
 /**
  * Route ID format (PRD §3.1, widened 09.11.2026): hyphen-separated stop codes,
  * 2+ stops. A stop is an airport (3-letter IATA) or a board dictionary place
  * (own code, usually 4 characters, e.g. WAW-WYSO-FRA; letters and digits).
+ * "~" instead of "-" marks a ferry crossing between two ports (02.12.2026):
+ * WAW-DUNK~ROSL-DUB — see src/domain/ferry.ts.
  */
-export const ROUTE_CODE_REGEX = /^[A-Z0-9]{2,12}(-[A-Z0-9]{2,12})+$/
+export const ROUTE_CODE_REGEX = /^[A-Z0-9]{2,12}([-~][A-Z0-9]{2,12})+$/
 
 export interface RouteToll {
   country: string
@@ -92,7 +95,7 @@ export class RouteRepository {
     if (!ROUTE_CODE_REGEX.test(input.routeCode)) {
       throw new Error(`Invalid route code: must be hyphen-separated stop codes (airports or places) with 2+ stops.`)
     }
-    const stops = input.routeCode.split('-')
+    const stops = routeStops(input.routeCode)
 
     const id = await this.db.transaction().execute(async trx => {
       const route = await trx

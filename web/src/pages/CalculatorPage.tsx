@@ -2,13 +2,16 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   calculateOrderCost,
   parseDecimalInput,
+  routeFerryCrossings,
+  routeFerryInfo,
   type CalculatorConfig,
   type CostBreakdown,
   type CountryToll,
   type DriverCount,
 } from '@domain'
 import { api, ApiError } from '../lib/api.js'
-import type { FleetVariantDto, PlaceDto } from '../lib/types.js'
+import type { FerryDto, FleetVariantDto, PlaceDto } from '../lib/types.js'
+import { formatEur, formatKm } from '../lib/format.js'
 import { NumberField } from '../components/NumberField.js'
 import { CostBreakdownPanel } from '../components/CostBreakdownPanel.js'
 import { RoutePanel, type RouteState } from '../components/RoutePanel.js'
@@ -33,6 +36,11 @@ import { loadCalcSession, saveCalcForm, saveCalcRoute, type CalcSession } from '
  * HERE route is restored as fetched, without a second HERE request. Session
  * writes happen in the actions themselves, so a lookup or HERE fetch that
  * finishes after the screen was left is still remembered.
+ *
+ * FERRY (02.12.2026): a ferry picked in the route panel goes into the route
+ * code (WAW-DUNK~ROSL-DUB). Its price comes from the ferry table and replaces
+ * the manual "Promy" amount; a connection without a price blocks the
+ * calculation instead of costing the ferry at €0. Fuel stays on road km.
  */
 
 interface OrderFormState {
@@ -42,6 +50,7 @@ interface OrderFormState {
   ferries: string
   tunnels: string
   revenue: string
+  ferryId: number | null
 }
 
 const INITIAL_FORM: OrderFormState = {
@@ -51,6 +60,7 @@ const INITIAL_FORM: OrderFormState = {
   ferries: '0',
   tunnels: '0',
   revenue: '',
+  ferryId: null,
 }
 
 /** First render after a return: an unsaved HERE route at once, a database route via a lookup. */
@@ -66,7 +76,7 @@ const restoredCode = (route: CalcSession['route']): string | undefined =>
 type StaticData =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; config: CalculatorConfig; variants: FleetVariantDto[]; places: PlaceDto[] }
+  | { kind: 'ready'; config: CalculatorConfig; variants: FleetVariantDto[]; places: PlaceDto[]; ferries: FerryDto[] }
 
 export function CalculatorPage() {
   const [staticData, setStaticData] = useState<StaticData>({ kind: 'loading' })
@@ -80,10 +90,10 @@ export function CalculatorPage() {
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([api.getConfig(), api.getFleetVariants(), api.getPlaces()])
-      .then(([config, variants, places]) => {
+    Promise.all([api.getConfig(), api.getFleetVariants(), api.getPlaces(), api.listFerries().catch(() => [] as FerryDto[])])
+      .then(([config, variants, places, ferries]) => {
         if (cancelled) return
-        setStaticData({ kind: 'ready', config, variants, places })
+        setStaticData({ kind: 'ready', config, variants, places, ferries })
         // Keep a remembered variant while it still exists (and is active).
         setForm(f => ({
           ...f,
@@ -224,6 +234,14 @@ export function CalculatorPage() {
     return null
   }, [routeState, routeData])
 
+  // Ferry crossings of the route on screen, with km and price from the ferry table.
+  const ferryInfo = useMemo(() => {
+    const code = routeState.kind === 'found' ? routeState.route.routeCode : routeState.kind === 'fetched' ? routeState.fetched.routeCode : null
+    if (code === null || staticData.kind !== 'ready') return null
+    const info = routeFerryInfo(code, staticData.ferries)
+    return info.crossings.length === 0 ? null : info
+  }, [routeState, staticData])
+
   const calc = useMemo((): {
     breakdown: CostBreakdown | null
     errors: Record<string, string>
@@ -234,8 +252,15 @@ export function CalculatorPage() {
     const errors: Record<string, string> = {}
     const days = parseDecimalInput(form.days)
     if (days === null) errors['days'] = 'Podaj liczbę dni, np. 1,5.'
-    const ferries = form.ferries.trim() === '' ? 0 : parseDecimalInput(form.ferries)
-    if (ferries === null) errors['ferries'] = 'Podaj kwotę w EUR, np. 220,00.'
+    let ferries: number | null
+    if (ferryInfo !== null) {
+      // Price from the ferry table (both ways the same); none → no calculation rather than a €0 ferry.
+      ferries = ferryInfo.costEur
+      if (ferries === null) errors['ferries'] = 'Brak ceny promu — uzupełnij ją w Konfiguracji → Promy.'
+    } else {
+      ferries = form.ferries.trim() === '' ? 0 : parseDecimalInput(form.ferries)
+      if (ferries === null) errors['ferries'] = 'Podaj kwotę w EUR, np. 220,00.'
+    }
     const tunnels = form.tunnels.trim() === '' ? 0 : parseDecimalInput(form.tunnels)
     if (tunnels === null) errors['tunnels'] = 'Podaj kwotę w EUR, np. 450,00.'
     const revenue = form.revenue.trim() === '' ? undefined : parseDecimalInput(form.revenue)
@@ -282,7 +307,7 @@ export function CalculatorPage() {
       errors: {},
       parsed: { days, ferries, tunnels, ...(revenue !== undefined ? { revenue } : {}) },
     }
-  }, [staticData, routeData, form])
+  }, [staticData, routeData, form, ferryInfo])
 
   // A calculation can be saved once the route itself is in the database
   // (history rows reference route_id) and the breakdown is valid.
@@ -338,6 +363,9 @@ export function CalculatorPage() {
           onConfirmHereFetch={confirmHereFetch}
           onSaveFetched={saveFetched}
           onPlacesChanged={reloadPlaces}
+          ferries={staticData.ferries}
+          ferryId={form.ferryId}
+          onFerryChange={ferryId => setForm(f => ({ ...f, ferryId }))}
         />
 
         <section aria-label="Parametry zlecenia" className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
@@ -389,12 +417,30 @@ export function CalculatorPage() {
               )}
             </div>
 
-            <NumberField
-              label="Promy (EUR)"
-              value={form.ferries}
-              onChange={ferries => setForm(f => ({ ...f, ferries }))}
-              error={calc.errors['ferries']}
-            />
+            {ferryInfo !== null ? (
+              <div className="flex flex-col gap-1" data-testid="ferry-cost">
+                <span className="text-sm font-medium text-slate-700">Prom (EUR, z cennika)</span>
+                <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm tabular-nums text-slate-800">
+                  {ferryInfo.costEur === null ? '—' : formatEur(ferryInfo.costEur)}
+                </span>
+                {calc.errors['ferries'] !== undefined ? (
+                  <p role="alert" className="text-xs text-red-600">
+                    {calc.errors['ferries']}
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    {ferryInfo.crossings.map(c => c.connection?.name ?? `${c.from} – ${c.to}`).join(', ')} · {formatKm(ferryInfo.seaKm)} promem
+                  </p>
+                )}
+              </div>
+            ) : (
+              <NumberField
+                label="Promy (EUR)"
+                value={form.ferries}
+                onChange={ferries => setForm(f => ({ ...f, ferries }))}
+                error={calc.errors['ferries']}
+              />
+            )}
             <NumberField
               label="Tunele (EUR)"
               value={form.tunnels}
@@ -454,6 +500,7 @@ export function CalculatorPage() {
         sections={previewData.sections}
         countryKm={previewData.countryKm}
         tolls={routeData.tolls}
+        ferryCrossings={routeFerryCrossings(routeState.kind === 'found' ? routeState.route.routeCode : routeState.kind === 'fetched' ? routeState.fetched.routeCode : '')}
         onRefreshShape={
           routeState.kind === 'found' && routeState.route.polylineSections === null
             ? async () => {

@@ -23,6 +23,8 @@ export interface RouteMapProps {
   sections: PolylineSectionDto[] | null
   /** When set, the fallback banner offers to backfill the shape from HERE. */
   onRefreshShape?: (() => Promise<void>) | undefined
+  /** Ferry crossings [from port, to port]: dashed sea line between the ports (02.12.2026). */
+  ferryCrossings?: Array<[string, string]> | undefined
 }
 
 interface CountrySegment {
@@ -67,7 +69,7 @@ function FitBounds({ bounds }: { bounds: LatLngBoundsExpression | null }) {
   return null
 }
 
-export function RouteMap({ stops, places, sections, onRefreshShape }: RouteMapProps) {
+export function RouteMap({ stops, places, sections, onRefreshShape, ferryCrossings = [] }: RouteMapProps) {
   const [refreshing, setRefreshing] = useState(false)
   const [refreshError, setRefreshError] = useState<string | null>(null)
   const placeByCode = useMemo(() => new Map(places.map(p => [p.code, p])), [places])
@@ -89,6 +91,11 @@ export function RouteMap({ stops, places, sections, onRefreshShape }: RouteMapPr
     .filter((s): s is { code: string; place: PlaceDto } => s.place !== undefined)
 
   const segments = useMemo(() => (sections === null ? null : buildSegments(sections)), [sections])
+
+  const seaLines = ferryCrossings
+    .map(([from, to]) => [placeByCode.get(from), placeByCode.get(to)] as const)
+    .filter((pair): pair is readonly [PlaceDto, PlaceDto] => pair[0] !== undefined && pair[1] !== undefined)
+    .map(([a, b]) => [[a.lat, a.lon], [b.lat, b.lon]] as LatLngExpression[])
 
   const bounds = useMemo((): LatLngBoundsExpression | null => {
     const points: Array<[number, number]> =
@@ -131,6 +138,13 @@ export function RouteMap({ stops, places, sections, onRefreshShape }: RouteMapPr
             pathOptions={{ color: '#2563eb', weight: 3, opacity: 0.6, dashArray: '8 8' }}
           />
         )}
+
+        {segments !== null &&
+          seaLines.map((line, i) => (
+            <Polyline key={`sea-${i}`} positions={line} pathOptions={{ color: '#0369a1', weight: 3, opacity: 0.8, dashArray: '6 8' }}>
+              <Tooltip sticky>Prom</Tooltip>
+            </Polyline>
+          ))}
 
         {stopPoints.map((stop, i) => {
           const isEndpoint = i === 0 || i === stopPoints.length - 1

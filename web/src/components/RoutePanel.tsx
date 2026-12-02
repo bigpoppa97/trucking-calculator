@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { CountryTollVatDto, FetchedRouteDto, PlaceDto, RouteDetailsDto } from '../lib/types.js'
+import { formatRouteCode, insertFerry, routeFerryInfo, routeStops, stripFerries, type GeoPoint } from '@domain'
+import type { CountryTollVatDto, FerryDto, FetchedRouteDto, PlaceDto, RouteDetailsDto } from '../lib/types.js'
 import { vatLabel } from '../lib/tollVat.js'
 import { formatEur, formatKm } from '../lib/format.js'
 import { normalizeRouteInput, searchPlaces, titleCase, unknownStops } from '../lib/places.js'
@@ -16,6 +17,12 @@ import { TollCheckDetails, TollCheckWarnings } from './TollCheck.js'
  * Stops (09.11.2026): airports or places from the board's dictionary, typed
  * as codes or names ("WAW-Kowno" → WAW-KUN). An unknown stop is offered as a
  * new dictionary place instead of a HERE call that would fail.
+ *
+ * Ferry (02.12.2026): the route is typed as usual (WAW-DUB) and a connection
+ * is picked from "Prom". The panel puts it into the route by distance —
+ * WAW-DUNK~ROSL-DUB: the first road leg ends in the departure port, the
+ * second starts in the arrival port — and looks that code up. The crossing's
+ * km and price come from the ferry table (Konfiguracja → Promy).
  */
 
 export type RouteState =
@@ -38,6 +45,29 @@ export interface RoutePanelProps {
   onSaveFetched: () => void
   /** Reloads the place list after "Dodaj miejsce". */
   onPlacesChanged?: (() => Promise<void>) | undefined
+  /** Ferry connections (GET /api/ferries) and the one chosen (null = none). */
+  ferries?: FerryDto[]
+  ferryId?: number | null
+  onFerryChange?: (ferryId: number | null) => void
+}
+
+/**
+ * The code to look up: the typed route with the chosen ferry put in. Without
+ * coordinates for every stop (an unknown stop) the plain route is looked up,
+ * so "Nie znam miejsca" can be answered first.
+ */
+export function routeCodeWithFerry(typed: string, ferry: FerryDto | undefined, places: readonly PlaceDto[]): string {
+  if (ferry === undefined) return typed
+  const byCode = new Map(places.map(p => [p.code, p]))
+  const point = (code: string): GeoPoint | null => {
+    const p = byCode.get(code)
+    return p === undefined ? null : { code, lat: p.lat, lon: p.lon }
+  }
+  const stops = routeStops(typed).map(point)
+  const a = point(ferry.portA)
+  const b = point(ferry.portB)
+  if (a === null || b === null || stops.some(s => s === null)) return typed
+  return insertFerry(stops as GeoPoint[], a, b) ?? typed
 }
 
 export function routeStatusOf(state: RouteState): RouteStatus | null {
@@ -63,8 +93,11 @@ export function RoutePanel({
   onConfirmHereFetch,
   onSaveFetched,
   onPlacesChanged,
+  ferries = [],
+  ferryId = null,
+  onFerryChange,
 }: RoutePanelProps) {
-  const [input, setInput] = useState(initialCode ?? '')
+  const [input, setInput] = useState(initialCode === undefined ? '' : stripFerries(initialCode))
   const status = routeStatusOf(routeState)
 
   const lastSegment = (input.split('-').pop() ?? '').trim()
@@ -79,16 +112,16 @@ export function RoutePanel({
     setInput(parts.join('-'))
   }
 
-  const submit = (raw: string) => {
-    const code = normalizeRouteInput(raw, places)
+  const submit = (raw: string, withFerryId: number | null = ferryId, knownPlaces: readonly PlaceDto[] = places) => {
+    const code = normalizeRouteInput(stripFerries(raw), knownPlaces)
     if (code === '') return
     setInput(code)
-    onLookup(code)
+    onLookup(routeCodeWithFerry(code, ferries.find(f => f.id === withFerryId), knownPlaces))
   }
 
-  /** Swap one stop of the looked-up route for another code and look it up again. */
+  /** Swap one stop of the looked-up route for another code and look it up again (the ferry is put in again). */
   const replaceStop = async (routeCode: string, stop: string, code: string) => {
-    const next = routeCode
+    const next = stripFerries(routeCode)
       .split('-')
       .map(s => (s === stop ? code : s))
       .join('-')
@@ -96,6 +129,17 @@ export function RoutePanel({
     setInput(next)
     onLookup(next)
   }
+
+  const changeFerry = (value: string) => {
+    const id = value === '' ? null : Number(value)
+    onFerryChange?.(id)
+    // A route already on screen is looked up again with (or without) the ferry.
+    if (input.trim() !== '' && routeState.kind !== 'idle') submit(input, id)
+  }
+
+  const lookedUpCode =
+    routeState.kind === 'found' ? routeState.route.routeCode : routeState.kind === 'fetched' ? routeState.fetched.routeCode : null
+  const ferry = lookedUpCode === null ? null : routeFerryInfo(lookedUpCode, ferries)
 
   return (
     <section aria-label="Trasa" className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
@@ -130,6 +174,27 @@ export function RoutePanel({
           {routeState.kind === 'loading' ? 'Szukam…' : 'Sprawdź trasę'}
         </button>
       </form>
+
+      {(ferries.length > 0 || ferryId !== null) && (
+        <div className="mt-2 flex items-center gap-2">
+          <label htmlFor="route-ferry" className="shrink-0 text-sm font-medium text-slate-700">
+            ⛴ Prom
+          </label>
+          <select
+            id="route-ferry"
+            value={ferryId ?? ''}
+            onChange={e => changeFerry(e.target.value)}
+            className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-sky-300"
+          >
+            <option value="">Bez promu</option>
+            {ferries.map(f => (
+              <option key={f.id} value={f.id}>
+                {f.name} ({formatKm(f.seaKm)} · {f.costEur === null ? 'brak ceny' : formatEur(f.costEur)})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {suggestions.length > 0 && (
         <ul className="mt-1 flex flex-wrap gap-1" aria-label="Podpowiedzi miejsc">
@@ -186,7 +251,7 @@ export function RoutePanel({
 
         {routeState.kind === 'found' && (
           <div className="space-y-2">
-            <RouteDataTable data={toDisplay(routeState.route)} />
+            <RouteDataTable data={toDisplay(routeState.route)} ferry={ferry} />
             {/* Warnings of the last HERE toll check — details and "Przelicz" under the map. */}
             <TollCheckWarnings warnings={[...(routeState.route.tollCheck?.warnings ?? []), ...(routeState.route.tollVat?.warnings ?? [])]} />
           </div>
@@ -194,7 +259,7 @@ export function RoutePanel({
 
         {routeState.kind === 'fetched' && (
           <div className="space-y-3">
-            <RouteDataTable data={toDisplayFetched(routeState.fetched)} />
+            <RouteDataTable data={toDisplayFetched(routeState.fetched)} ferry={ferry} />
             <TollCheckWarnings warnings={[...(routeState.fetched.tollCheck?.warnings ?? []), ...(routeState.fetched.tollVat?.warnings ?? [])]} />
             {routeState.fetched.tollCheck !== undefined && (
               <TollCheckDetails check={routeState.fetched.tollCheck} vat={routeState.fetched.tollVat?.items} />
@@ -342,12 +407,35 @@ function toDisplayFetched(fetched: FetchedRouteDto): RouteDisplay {
   }
 }
 
-function RouteDataTable({ data }: { data: RouteDisplay }) {
+function RouteDataTable({ data, ferry }: { data: RouteDisplay; ferry: ReturnType<typeof routeFerryInfo<FerryDto>> | null }) {
+  const crossings = ferry?.crossings ?? []
   return (
     <div>
-      <p className="mb-2 text-sm text-slate-700">
-        <strong>{data.routeCode}</strong> — łącznie <span data-testid="route-total-km">{formatKm(data.totalKm)}</span>
-      </p>
+      {crossings.length === 0 ? (
+        <p className="mb-2 text-sm text-slate-700">
+          <strong>{data.routeCode}</strong> — łącznie <span data-testid="route-total-km">{formatKm(data.totalKm)}</span>
+        </p>
+      ) : (
+        <div className="mb-2 text-sm text-slate-700" data-testid="route-ferry-summary">
+          <p>
+            <strong>{formatRouteCode(data.routeCode)}</strong> — drogą <span data-testid="route-total-km">{formatKm(data.totalKm)}</span>
+            {ferry!.seaKm > 0 && (
+              <>
+                {' '}+ promem <span data-testid="route-sea-km">{formatKm(ferry!.seaKm)}</span> = {formatKm(data.totalKm + ferry!.seaKm)}
+              </>
+            )}
+          </p>
+          {crossings.map(c => (
+            <p key={`${c.from}~${c.to}`} className="text-xs text-slate-500">
+              ⛴ {c.connection?.name ?? `${c.from} – ${c.to}`}: {c.from} → {c.to}
+              {c.connection === null
+                ? ' — połączenia nie ma w tabeli promów (Konfiguracja → Promy)'
+                : ` · ${formatKm(c.connection.seaKm)} · ${c.connection.costEur === null ? 'brak ceny' : formatEur(c.connection.costEur)}`}
+            </p>
+          ))}
+          <p className="text-xs text-slate-500">Paliwo, kraje i opłaty liczone z km drogowych (dojazd do portu + z portu).</p>
+        </div>
+      )}
       {data.rows.length > 0 && (
         <table className="w-full text-sm">
           <thead>

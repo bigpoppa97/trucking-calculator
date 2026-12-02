@@ -8,9 +8,11 @@ import type {
   TollRuleType,
   TollSystemRuleDto,
   TollVatRateDto,
+  FerryDto,
+  PlaceDto,
 } from '../lib/types.js'
 import { NumberField } from '../components/NumberField.js'
-import { formatEur } from '../lib/format.js'
+import { formatEur, formatKm } from '../lib/format.js'
 
 /**
  * Config screen (PRD §5.3, finance): fuel price, consumption, driver rate,
@@ -162,6 +164,8 @@ export function ConfigPage() {
       <VariantsSection variants={variants} onChanged={setVariants} onMessage={setMessage} />
 
       <TollRulesSection rules={tollRules} onChanged={setTollRules} onMessage={setMessage} />
+
+      <FerrySection onMessage={setMessage} />
 
       <TollVatSection onMessage={setMessage} />
 
@@ -748,6 +752,214 @@ function TollVatSection({ onMessage }: { onMessage: (message: { kind: 'ok' | 'er
         Zapisz stawkę
       </button>
       <p className="mt-2 text-xs text-slate-500">Ten sam kraj i ten sam fragment nadpisuje stawkę.</p>
+    </section>
+  )
+}
+
+/**
+ * Ferry connections (02.12.2026): the calculator's "Prom" dropdown. Ports are
+ * places of the shared dictionary — the road legs end and start there. One
+ * row works both ways (same km and price); an empty price makes the
+ * calculator ask for it instead of costing the ferry at €0.
+ */
+function FerrySection({ onMessage }: { onMessage: (message: { kind: 'ok' | 'error'; text: string }) => void }) {
+  const [ferries, setFerries] = useState<FerryDto[] | null>(null)
+  const [places, setPlaces] = useState<PlaceDto[]>([])
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [portA, setPortA] = useState('')
+  const [portB, setPortB] = useState('')
+  const [name, setName] = useState('')
+  const [seaKm, setSeaKm] = useState('')
+  const [cost, setCost] = useState('')
+  const [note, setNote] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([api.listFerries(), api.getPlaces()]).then(
+      ([list, placeList]) => {
+        if (cancelled) return
+        setFerries(list)
+        setPlaces(placeList)
+      },
+      () => {
+        if (!cancelled) setFerries([])
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const placeName = (code: string) => places.find(p => p.code === code)?.name ?? code
+
+  const reset = () => {
+    setEditingId(null)
+    setPortA('')
+    setPortB('')
+    setName('')
+    setSeaKm('')
+    setCost('')
+    setNote('')
+  }
+
+  const save = async () => {
+    const km = parseDecimalInput(seaKm)
+    const price = cost.trim() === '' ? null : parseDecimalInput(cost)
+    if (portA.trim() === '' || portB.trim() === '' || km === null || km <= 0 || (cost.trim() !== '' && (price === null || price < 0))) {
+      onMessage({ kind: 'error', text: 'Podaj oba porty (kody miejsc), km promem (> 0) i cenę w EUR (puste = jeszcze nieznana).' })
+      return
+    }
+    const input = {
+      portA: portA.trim().toUpperCase(),
+      portB: portB.trim().toUpperCase(),
+      ...(name.trim() !== '' ? { name: name.trim() } : {}),
+      seaKm: km,
+      costEur: price,
+      ...(note.trim() !== '' ? { note: note.trim() } : {}),
+    }
+    try {
+      setFerries(editingId === null ? await api.createFerry(input) : await api.updateFerry(editingId, input))
+      reset()
+      onMessage({ kind: 'ok', text: 'Połączenie promowe zapisane — działa od razu w kalkulatorze (w obie strony).' })
+    } catch (error) {
+      onMessage({ kind: 'error', text: error instanceof ApiError ? error.message : 'Nie udało się zapisać połączenia.' })
+    }
+  }
+
+  const remove = async (f: FerryDto) => {
+    try {
+      setFerries(await api.deleteFerry(f.id))
+      if (editingId === f.id) reset()
+      onMessage({ kind: 'ok', text: `Połączenie ${f.name} usunięte.` })
+    } catch (error) {
+      onMessage({ kind: 'error', text: error instanceof ApiError ? error.message : 'Nie udało się usunąć połączenia.' })
+    }
+  }
+
+  const edit = (f: FerryDto) => {
+    setEditingId(f.id)
+    setPortA(f.portA)
+    setPortB(f.portB)
+    setName(f.name)
+    setSeaKm(String(f.seaKm).replace('.', ','))
+    setCost(f.costEur === null ? '' : String(f.costEur).replace('.', ','))
+    setNote(f.note ?? '')
+  }
+
+  const input = 'rounded border border-slate-300 px-2 py-1.5 text-sm'
+  return (
+    <section aria-label="Promy" className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+      <h2 className="mb-1 text-base font-semibold text-slate-800">Promy</h2>
+      <p className="mb-3 text-xs text-slate-500">
+        Połączenia do wyboru w kalkulatorze („⛴ Prom”). Trasa kończy pierwszy odcinek w porcie wypłynięcia, a drugi zaczyna w
+        porcie przypłynięcia; kierunek kalkulator dobiera sam. Każde połączenie działa w obie strony — te same porty, km i
+        cena. Cena = koszt jednego przejazdu promem (EUR netto); puste pole = cena jeszcze nieznana — kalkulator poprosi o
+        nią zamiast liczyć prom za 0 €. Km promem nie wchodzą do paliwa. Port to zwykłe miejsce ze słownika — nowy port
+        dodasz w Kalkulatorze („Dodaj miejsce”).
+      </p>
+      {ferries === null ? (
+        <p className="mb-3 text-sm text-slate-500">Wczytuję…</p>
+      ) : ferries.length === 0 ? (
+        <p className="mb-3 text-sm text-slate-500">Brak połączeń.</p>
+      ) : (
+        <table className="mb-3 w-full text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 text-left text-xs uppercase text-slate-500">
+              <th className="py-1.5 pr-2 font-medium">Połączenie</th>
+              <th className="py-1.5 pr-2 font-medium">Porty</th>
+              <th className="py-1.5 pr-2 font-medium">Km promem</th>
+              <th className="py-1.5 pr-2 font-medium">Cena</th>
+              <th className="py-1.5 pr-2 font-medium">Notatka</th>
+              <th className="py-1.5 font-medium">Akcja</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ferries.map(f => (
+              <tr key={f.id} className={`border-b border-slate-100 ${editingId === f.id ? 'bg-sky-50' : ''}`}>
+                <td className="py-1 pr-2 font-medium text-slate-700">{f.name}</td>
+                <td className="py-1 pr-2 text-xs text-slate-600">
+                  <span className="font-mono">{f.portA}</span> ⇄ <span className="font-mono">{f.portB}</span>
+                </td>
+                <td className="py-1 pr-2 tabular-nums">{formatKm(f.seaKm)}</td>
+                <td className="py-1 pr-2 tabular-nums">
+                  {f.costEur === null ? <span className="font-medium text-amber-700">brak ceny</span> : formatEur(f.costEur)}
+                </td>
+                <td className="py-1 pr-2 text-xs text-slate-500">
+                  {f.note ?? '—'}
+                  {f.updatedBy !== null && f.updatedBy !== 'start' && <span className="text-slate-400"> · {f.updatedBy}</span>}
+                </td>
+                <td className="py-1">
+                  <span className="flex gap-1">
+                    <button type="button" onClick={() => edit(f)} className="rounded border border-slate-300 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50">
+                      Zmień
+                    </button>
+                    <button type="button" onClick={() => void remove(f)} className="rounded border border-slate-300 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50">
+                      Usuń
+                    </button>
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <datalist id="ferry-port-places">
+        {places.map(p => (
+          <option key={p.code} value={p.code}>
+            {p.name}
+          </option>
+        ))}
+      </datalist>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+        <div className="flex flex-col gap-1">
+          <label htmlFor="ferry-port-a" className="text-xs font-medium text-slate-600">
+            Port 1 (kod miejsca)
+          </label>
+          <input id="ferry-port-a" list="ferry-port-places" value={portA} onChange={e => setPortA(e.target.value.toUpperCase())} placeholder="np. DUNK" className={`${input} uppercase`} />
+          {portA !== '' && <span className="text-[11px] text-slate-400">{placeName(portA.trim().toUpperCase())}</span>}
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="ferry-port-b" className="text-xs font-medium text-slate-600">
+            Port 2 (kod miejsca)
+          </label>
+          <input id="ferry-port-b" list="ferry-port-places" value={portB} onChange={e => setPortB(e.target.value.toUpperCase())} placeholder="np. ROSL" className={`${input} uppercase`} />
+          {portB !== '' && <span className="text-[11px] text-slate-400">{placeName(portB.trim().toUpperCase())}</span>}
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="ferry-name" className="text-xs font-medium text-slate-600">
+            Nazwa (opcjonalnie)
+          </label>
+          <input id="ferry-name" value={name} onChange={e => setName(e.target.value)} placeholder="puste = z nazw portów" className={input} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="ferry-km" className="text-xs font-medium text-slate-600">
+            Km promem
+          </label>
+          <input id="ferry-km" inputMode="decimal" value={seaKm} onChange={e => setSeaKm(e.target.value)} placeholder="np. 612,43" className={input} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="ferry-cost" className="text-xs font-medium text-slate-600">
+            Cena (EUR netto)
+          </label>
+          <input id="ferry-cost" inputMode="decimal" value={cost} onChange={e => setCost(e.target.value)} placeholder="puste = nieznana" className={input} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="ferry-note" className="text-xs font-medium text-slate-600">
+            Notatka
+          </label>
+          <input id="ferry-note" value={note} onChange={e => setNote(e.target.value)} placeholder="np. DFDS, cennik 2027" className={input} />
+        </div>
+      </div>
+      <div className="mt-2 flex gap-2">
+        <button type="button" onClick={() => void save()} className="rounded-md bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-700">
+          {editingId === null ? 'Dodaj połączenie' : 'Zapisz zmiany'}
+        </button>
+        {editingId !== null && (
+          <button type="button" onClick={reset} className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
+            Anuluj
+          </button>
+        )}
+      </div>
     </section>
   )
 }

@@ -70,7 +70,8 @@ export function normalizeRouteInput(input: string, places: readonly PlaceDto[]):
 /** Stops of a route code that are neither airports nor dictionary places. */
 export function unknownStops(routeCode: string, places: readonly PlaceDto[]): string[] {
   const codes = new Set(places.map(p => p.code))
-  return [...new Set(routeCode.split('-').filter(stop => stop !== '' && !codes.has(stop)))]
+  // "~" = ferry crossing between two ports (WAW-DUNK~ROSL-DUB) — ports are stops too.
+  return [...new Set(routeCode.split(/[-~]/).filter(stop => stop !== '' && !codes.has(stop)))]
 }
 
 /** "NOWA WIEŚ" → "Nowa Wieś" — a starting name for a place typed in capitals. */

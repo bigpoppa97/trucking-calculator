@@ -20,9 +20,11 @@ export interface RoutePreviewProps {
   onRefreshShape?: (() => Promise<void>) | undefined
   /** Rendered under the per-country breakdown (e.g. "Uzupełnij z HERE"). */
   tollFooter?: ReactNode
+  /** Ferry crossings [from port, to port] drawn as a dashed sea line (02.12.2026). */
+  ferryCrossings?: Array<[string, string]>
 }
 
-export function RoutePreview({ stops, places, sections, countryKm, tolls, onRefreshShape, tollFooter }: RoutePreviewProps) {
+export function RoutePreview({ stops, places, sections, countryKm, tolls, onRefreshShape, tollFooter, ferryCrossings }: RoutePreviewProps) {
   const rows = useMemo((): TollBreakdownRow[] => {
     const tollByCountry = new Map(tolls.map(t => [t.country, t]))
     const countries = new Set([...Object.keys(countryKm), ...tolls.map(t => t.country)])
@@ -54,7 +56,7 @@ export function RoutePreview({ stops, places, sections, countryKm, tolls, onRefr
   return (
     <section aria-label="Podgląd trasy" className="grid gap-4 md:grid-cols-3">
       <div className="md:col-span-2">
-        <RouteMap stops={stops} places={places} sections={sections} onRefreshShape={onRefreshShape} />
+        <RouteMap stops={stops} places={places} sections={sections} onRefreshShape={onRefreshShape} ferryCrossings={ferryCrossings} />
       </div>
       <TollBreakdown rows={rows} footer={tollFooter} />
     </section>

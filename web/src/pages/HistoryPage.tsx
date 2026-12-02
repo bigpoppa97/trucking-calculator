@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { formatRouteCode } from '@domain'
 import { api, ApiError } from '../lib/api.js'
 import type { CalculationDto } from '../lib/types.js'
 import { formatEur, formatKm } from '../lib/format.js'
@@ -113,7 +114,7 @@ function HistoryRow({ calc, expanded, onToggle }: { calc: CalculationDto; expand
     <>
       <tr className="border-b border-slate-100">
         <td className="py-1.5 pr-2 text-xs text-slate-500">{calc.createdAt}</td>
-        <td className="py-1.5 pr-2 font-medium text-slate-800">{calc.routeCode}</td>
+        <td className="py-1.5 pr-2 font-medium text-slate-800">{formatRouteCode(calc.routeCode)}</td>
         <td className="py-1.5 pr-2 tabular-nums">{String(calc.days).replace('.', ',')}</td>
         <td className="py-1.5 pr-2 text-xs">{snapshot.input.fleetVariantName}</td>
         <td className="py-1.5 pr-2 font-medium tabular-nums">{formatEur(snapshot.breakdown.totalEur)}</td>

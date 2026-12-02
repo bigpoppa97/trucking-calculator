@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { parseDecimalInput } from '@domain'
+import { formatRouteCode, parseDecimalInput } from '@domain'
 import { api, ApiError } from '../lib/api.js'
 import { useAuth } from '../lib/auth.js'
 import type { RouteDetailsDto, RouteSummaryDto, RouteWaypointDto } from '../lib/types.js'
@@ -110,7 +110,7 @@ export function RouteDbPage() {
                 >
                   <td className="py-1.5 pr-2 font-medium text-slate-800">
                     <button type="button" className="hover:underline">
-                      {route.routeCode}
+                      {formatRouteCode(route.routeCode)}
                     </button>
                   </td>
                   <td className="py-1.5 pr-2 tabular-nums">{formatKm(route.totalKm)}</td>
@@ -371,7 +371,7 @@ function RouteDetailPanel({
       className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
     >
       <h3 className="mb-1 text-base font-semibold text-slate-800">
-        {route.routeCode} — {formatKm(route.totalKm)}
+        {formatRouteCode(route.routeCode)} — {formatKm(route.totalKm)}{route.routeCode.includes('~') ? ' drogą' : ''}
       </h3>
       <p className="mb-3 text-xs text-slate-500">
         Źródło km: {route.kmSource === 'manual' ? 'ręczne (wiążące)' : 'HERE'}

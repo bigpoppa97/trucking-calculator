@@ -33,6 +33,7 @@ vi.mock('../lib/api.js', async importOriginal => {
       saveCalculation: vi.fn(),
       fillRouteFromHere: vi.fn(),
       recalculateTolls: vi.fn(),
+      listFerries: vi.fn(),
     },
   }
 })
@@ -88,6 +89,7 @@ beforeEach(() => {
   mocked.getConfig.mockResolvedValue(CONFIG)
   mocked.getFleetVariants.mockResolvedValue(VARIANTS)
   mocked.getPlaces.mockResolvedValue([])
+  mocked.listFerries.mockResolvedValue([])
 })
 
 async function renderPage() {
@@ -609,5 +611,86 @@ describe('16.11.2026 — tolls net of VAT', () => {
     const costs = screen.getByRole('region', { name: 'Kalkulacja kosztów' })
     expect(within(costs).getByText('Autostrady (opłaty netto)')).toBeInTheDocument()
     expect(within(costs).getByText('588,44 €')).toBeInTheDocument() // 414,10 + 156,17 + 18,17
+  })
+})
+
+describe('02.12.2026 — ferry picked from the list', () => {
+  const place = (code: string, name: string, lat: number, lon: number, kind: 'airport' | 'place' = 'place'): PlaceDto => ({
+    code,
+    name,
+    detail: '',
+    country: '',
+    lat,
+    lon,
+    kind,
+    aliases: [],
+  })
+  const PLACES: PlaceDto[] = [
+    place('WAW', 'Warszawa', 52.166, 20.967, 'airport'),
+    place('DUB', 'Dublin', 53.421, -6.27, 'airport'),
+    place('DUNK', 'Dunkierka port', 51.0175, 2.1955),
+    place('ROSL', 'Rosslare port', 52.251, -6.3375),
+  ]
+  const FERRY = { id: 7, portA: 'DUNK', portB: 'ROSL', name: 'Dunkierka – Rosslare', seaKm: 612.43, costEur: 1250, note: null, updatedBy: null, updatedAt: null }
+  // Road legs WAW → DUNK and ROSL → DUB, km and tolls added up.
+  const FERRY_ROUTE: RouteDetailsDto = {
+    ...WAW_PRG,
+    routeCode: 'WAW-DUNK~ROSL-DUB',
+    stops: ['WAW', 'DUNK', 'ROSL', 'DUB'],
+    totalKm: 1680,
+    countryKm: { PL: 470, DE: 690, NL: 150, BE: 200, FR: 50, IE: 120 },
+    tolls: [{ country: 'PL', tollEur: 100, status: 'verified', fetchedAt: null, verifiedBy: 'x', verifiedAt: '2026-01-01' }],
+  }
+
+  beforeEach(() => {
+    mocked.getPlaces.mockResolvedValue(PLACES)
+    mocked.listFerries.mockResolvedValue([FERRY])
+  })
+
+  it('puts the ferry into the route, shows road + sea km and costs the ferry from the table', async () => {
+    mocked.getRoute.mockImplementation(async code => (code === 'WAW-DUNK~ROSL-DUB' ? FERRY_ROUTE : WAW_PRG))
+    const user = await renderPage()
+    await user.selectOptions(screen.getByLabelText('⛴ Prom'), '7')
+    await lookupRoute(user, 'WAW-DUB')
+
+    await waitFor(() => expect(mocked.getRoute).toHaveBeenLastCalledWith('WAW-DUNK~ROSL-DUB'))
+    const summary = await screen.findByTestId('route-ferry-summary')
+    expect(summary).toHaveTextContent('drogą 1680 km')
+    expect(summary).toHaveTextContent('promem 612,4 km = 2292,4 km')
+    expect(summary).toHaveTextContent('DUNK → ROSL')
+    expect(screen.getByTestId('ferry-cost')).toHaveTextContent('1250,00')
+    // The ferry price is in the costs; the manual "Promy" field is gone.
+    expect(screen.queryByLabelText('Promy (EUR)')).not.toBeInTheDocument()
+    expect(within(screen.getByLabelText('Kalkulacja kosztów')).getByText(/Promy \/ tunele/).parentElement).toHaveTextContent('1250,00')
+  })
+
+  it('the way back uses the same connection the other way round', async () => {
+    mocked.getRoute.mockResolvedValue(null)
+    const user = await renderPage()
+    await user.selectOptions(screen.getByLabelText('⛴ Prom'), '7')
+    await lookupRoute(user, 'DUB-WAW')
+    await waitFor(() => expect(mocked.getRoute).toHaveBeenLastCalledWith('DUB-ROSL~DUNK-WAW'))
+  })
+
+  it('choosing a ferry after the lookup looks the route up again; "Bez promu" takes it out', async () => {
+    mocked.getRoute.mockResolvedValue(WAW_PRG)
+    const user = await renderPage()
+    await lookupRoute(user, 'WAW-DUB')
+    await waitFor(() => expect(mocked.getRoute).toHaveBeenLastCalledWith('WAW-DUB'))
+    await user.selectOptions(screen.getByLabelText('⛴ Prom'), '7')
+    await waitFor(() => expect(mocked.getRoute).toHaveBeenLastCalledWith('WAW-DUNK~ROSL-DUB'))
+    expect(screen.getByLabelText('Kod trasy')).toHaveValue('WAW-DUB')
+    await user.selectOptions(screen.getByLabelText('⛴ Prom'), '')
+    await waitFor(() => expect(mocked.getRoute).toHaveBeenLastCalledWith('WAW-DUB'))
+  })
+
+  it('a connection without a price stops the calculation and says where to set it', async () => {
+    mocked.listFerries.mockResolvedValue([{ ...FERRY, costEur: null }])
+    mocked.getRoute.mockResolvedValue(FERRY_ROUTE)
+    const user = await renderPage()
+    await user.selectOptions(screen.getByLabelText('⛴ Prom'), '7')
+    await lookupRoute(user, 'WAW-DUB')
+    expect(await screen.findByText(/Brak ceny promu/)).toBeInTheDocument()
+    expect(screen.queryByTestId('total-cost')).not.toBeInTheDocument()
   })
 })

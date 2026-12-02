@@ -2242,7 +2242,8 @@ describe('09.11.2026 — migration 0017: place names without the airport in brac
         ])
         .execute()
       await migrateToLatest(raw)
-      const names = await raw.selectFrom('board_places').select(['code', 'name']).orderBy('code').execute()
+      // Ferry ports (migration 0019) are left out — not part of this migration's story.
+      const names = await raw.selectFrom('board_places').select(['code', 'name']).where('code', 'not in', ['DUNK', 'ROSL']).orderBy('code').execute()
       expect(names).toEqual([
         { code: 'BUD', name: 'Budapeszt' },
         { code: 'GORZ', name: 'Gorzyczki (parking)' },

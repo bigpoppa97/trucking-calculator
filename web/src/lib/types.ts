@@ -121,6 +121,29 @@ export interface TollVatRateDto {
   updatedAt: string | null
 }
 
+/** Ferry connection (Konfiguracja → Promy, 02.12.2026) — both ways, same km and price. */
+export interface FerryDto {
+  id: number
+  portA: string
+  portB: string
+  name: string
+  seaKm: number
+  /** EUR net per crossing; null = price not set yet. */
+  costEur: number | null
+  note: string | null
+  updatedBy: string | null
+  updatedAt: string | null
+}
+
+export interface FerryInputDto {
+  portA: string
+  portB: string
+  name?: string
+  seaKm: number
+  costEur: number | null
+  note?: string
+}
+
 /** One HERE toll (fare) as counted in the estimate (src/here/tollChecks.ts). */
 export interface TollItemDto {
   country: string

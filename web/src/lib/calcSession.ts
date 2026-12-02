@@ -23,6 +23,8 @@ export interface CalcSessionForm {
   ferries: string
   tunnels: string
   revenue: string
+  /** Ferry chosen in the route panel (02.12.2026); null = none. */
+  ferryId: number | null
 }
 
 export type CalcSessionRoute =
@@ -51,6 +53,7 @@ function parseForm(raw: unknown): CalcSessionForm | null {
     ferries: f['ferries'],
     tunnels: f['tunnels'],
     revenue: f['revenue'],
+    ferryId: typeof f['ferryId'] === 'number' ? f['ferryId'] : null,
   }
 }
 

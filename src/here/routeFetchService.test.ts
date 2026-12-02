@@ -218,6 +218,35 @@ describe('route stops from the board dictionary (09.11.2026)', () => {
     expect(requests).toHaveLength(0)
   })
 
+  it('drives a ferry route as its two road legs and adds them up (02.12.2026)', async () => {
+    const service = makePlaceService()
+    // Migration 0019 puts the ports in the dictionary.
+    const fetched = await service.fetchNewRoute('waw-dunk~rosl-prg')
+    expect(fetched.routeCode).toBe('WAW-DUNK~ROSL-PRG')
+    expect(fetched.stops).toEqual(['WAW', 'DUNK', 'ROSL', 'PRG'])
+    expect(requests).toHaveLength(2)
+    expect(requests[0]?.origin).toEqual({ lat: 52.1657, lon: 20.9671 })
+    expect(requests[0]?.destination).toEqual({ lat: 51.0175, lon: 2.1955 })
+    expect(requests[1]?.origin).toEqual({ lat: 52.251, lon: -6.3375 })
+    expect(requests[1]?.destination).toEqual({ lat: 50.1008, lon: 14.26 })
+    // Two legs of the fake 680 km response: km, tolls and shape summed — no sea km.
+    expect(fetched.totalKm).toBe(1360)
+    expect(fetched.tollEstimates).toEqual({ PL: 197, CZ: 66.4 })
+    expect(fetched.sections).toHaveLength(2)
+    const saved = await service.saveFetchedRoute(fetched, 'dispatcher@company')
+    expect(saved.routeCode).toBe('WAW-DUNK~ROSL-PRG')
+    expect(saved.stops).toEqual(['WAW', 'DUNK', 'ROSL', 'PRG'])
+    // Recalculating tolls asks the same two legs again.
+    await service.recalculateTolls('WAW-DUNK~ROSL-PRG')
+    expect(requests).toHaveLength(4)
+  })
+
+  it('a ferry route with nothing to drive is refused before HERE', async () => {
+    const service = makePlaceService()
+    await expect(service.fetchNewRoute('DUNK~ROSL')).rejects.toMatchObject({ code: 'INVALID_ROUTE_CODE' })
+    expect(requests).toHaveLength(0)
+  })
+
   it('without the directory resolves airports only (older wiring)', async () => {
     const service = makeService()
     await expect(service.fetchNewRoute('WAW-WYSO')).rejects.toMatchObject({ code: 'PLACE_NOT_FOUND' })
@@ -242,7 +271,8 @@ describe('PlaceDirectory.listAll', () => {
       ])
       .execute()
     const places = await new PlaceDirectory(db).listAll()
-    expect(places.map(p => p.code)).toEqual(['BER', 'PRG', 'TCZE', 'TLL', 'WAW'])
+    // + the ferry ports seeded by migration 0019
+    expect(places.map(p => p.code)).toEqual(['BER', 'DUNK', 'PRG', 'ROSL', 'TCZE', 'TLL', 'WAW'])
     expect(places.find(p => p.code === 'TLL')).toMatchObject({
       kind: 'airport',
       name: 'Tallin',

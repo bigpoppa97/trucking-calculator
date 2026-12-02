@@ -14,11 +14,11 @@ describe('calcSession', () => {
 
   it('keeps route and form independently', () => {
     saveCalcRoute({ kind: 'db', routeCode: 'WAW-PRG' })
-    saveCalcForm({ days: '1,5', drivers: 2, fleetVariantId: 3, ferries: '0', tunnels: '0', revenue: '900' })
+    saveCalcForm({ days: '1,5', drivers: 2, fleetVariantId: 3, ferries: '0', tunnels: '0', revenue: '900', ferryId: 1 })
     saveCalcRoute({ kind: 'notFound', routeCode: 'WAW-XYZ' })
     expect(loadCalcSession()).toEqual({
       route: { kind: 'notFound', routeCode: 'WAW-XYZ' },
-      form: { days: '1,5', drivers: 2, fleetVariantId: 3, ferries: '0', tunnels: '0', revenue: '900' },
+      form: { days: '1,5', drivers: 2, fleetVariantId: 3, ferries: '0', tunnels: '0', revenue: '900', ferryId: 1 },
     })
   })
 

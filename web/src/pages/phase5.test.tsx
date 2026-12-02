@@ -54,6 +54,10 @@ vi.mock('../lib/api.js', async importOriginal => {
       deleteTollVatRate: vi.fn(),
       saveCalculation: vi.fn(),
       listCalculations: vi.fn(),
+      listFerries: vi.fn(),
+      createFerry: vi.fn(),
+      updateFerry: vi.fn(),
+      deleteFerry: vi.fn(),
     },
   }
 })
@@ -86,6 +90,8 @@ const WAW_OSL: RouteDetailsDto = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocked.listFerries.mockResolvedValue([])
+  mocked.getPlaces.mockResolvedValue([])
 })
 
 describe('RouteDbPage (PRD §5.3)', () => {
@@ -558,5 +564,54 @@ describe('16.11.2026 — VAT in tolls', () => {
     expect(within(detail).getByText('brutto 61,50 €')).toBeInTheDocument()
     expect(within(detail).getByText('szacunek z HERE · VAT 23%')).toBeInTheDocument()
     expect(within(detail).getByLabelText('Kwota opłaty PL')).toHaveValue('50')
+  })
+})
+
+describe('02.12.2026 — Konfiguracja → Promy', () => {
+  beforeEach(() => {
+    mocked.getConfig.mockResolvedValue({ fuelPriceEurPerLitre: 1.4, fuelConsumptionLPer100Km: 28, driverDayRateEur: 160, monthlyOverheadEur: 3012, monthDays: 30 })
+    mocked.getFleetVariants.mockResolvedValue([])
+    mocked.listTollRules.mockResolvedValue([])
+    mocked.listSeenTollSystems.mockResolvedValue([])
+    mocked.listTollRecalcCandidates.mockResolvedValue([])
+    mocked.listTollVatRates.mockResolvedValue([])
+    mocked.listFerries.mockResolvedValue([
+      { id: 1, portA: 'DUNK', portB: 'ROSL', name: 'Dunkierka – Rosslare', seaKm: 612.43, costEur: null, note: 'cena do uzupełnienia', updatedBy: 'start', updatedAt: null },
+    ])
+  })
+
+  it('shows a connection without a price and sets the price', async () => {
+    mocked.updateFerry.mockResolvedValue([])
+    const user = userEvent.setup()
+    render(<ConfigPage />)
+    const section = await screen.findByRole('region', { name: 'Promy' })
+    expect(await within(section).findByText('Dunkierka – Rosslare')).toBeInTheDocument()
+    expect(within(section).getByText('brak ceny')).toBeInTheDocument()
+
+    await user.click(within(section).getByRole('button', { name: 'Zmień' }))
+    await user.type(within(section).getByLabelText('Cena (EUR netto)'), '1250,50')
+    await user.click(within(section).getByRole('button', { name: 'Zapisz zmiany' }))
+    await waitFor(() =>
+      expect(mocked.updateFerry).toHaveBeenCalledWith(1, {
+        portA: 'DUNK',
+        portB: 'ROSL',
+        name: 'Dunkierka – Rosslare',
+        seaKm: 612.43,
+        costEur: 1250.5,
+        note: 'cena do uzupełnienia',
+      }),
+    )
+  })
+
+  it('adds a new connection; an empty price stays unknown', async () => {
+    mocked.createFerry.mockResolvedValue([])
+    const user = userEvent.setup()
+    render(<ConfigPage />)
+    const section = await screen.findByRole('region', { name: 'Promy' })
+    await user.type(within(section).getByLabelText('Port 1 (kod miejsca)'), 'trav')
+    await user.type(within(section).getByLabelText('Port 2 (kod miejsca)'), 'help')
+    await user.type(within(section).getByLabelText('Km promem'), '1100')
+    await user.click(within(section).getByRole('button', { name: 'Dodaj połączenie' }))
+    await waitFor(() => expect(mocked.createFerry).toHaveBeenCalledWith({ portA: 'TRAV', portB: 'HELP', seaKm: 1100, costEur: null }))
   })
 })

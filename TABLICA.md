@@ -158,6 +158,21 @@ też np. dla WYSO-WAW), ale sama zapisuje do Bazy tras tylko pary lotnisk — pr
   (`WAW-BUD-VIE-PRG` — Chyżne i Šahy z `WAW-BUD` na odcinku do Budapesztu); para bez punktów — punkty pary odwrotnej
   w odwrotnej kolejności (`BUD-WAW` przez Šahy, potem Chyżne). Punkty wpisane dla całego kodu trasy wygrywają.
 
+## Kalkulator: promy (od 02.12.2026)
+
+- Trasę wpisuje się jak zwykle (`WAW-DUB`), a pod polem trasy wybiera **⛴ Prom** (np. „Dunkierka – Rosslare”).
+  Kalkulator sam wstawia prom w trasę i dobiera kierunek: `WAW-DUNK~ROSL-DUB` — pierwszy odcinek kończy się
+  w porcie wypłynięcia, drugi zaczyna w porcie przypłynięcia. W drugą stronę (`DUB-WAW`) to samo połączenie:
+  `DUB-ROSL~DUNK-WAW`. Przy kilku punktach prom staje między tymi, przy których dojazd do portów jest najkrótszy.
+- HERE liczy tylko odcinki drogowe (jedno zapytanie na odcinek); km, kraje, opłaty i mapa to ich suma. Trasa
+  z promem zapisuje się w Bazie tras pod kodem z `~` (osobno od trasy bez promu).
+- Koszt promu idzie z tabeli (Konfiguracja → **Promy**) zamiast ręcznego pola „Promy (EUR)”. Połączenie bez ceny
+  wstrzymuje kalkulację („Brak ceny promu”). Km promem pokazane osobno („drogą … + promem … = …”), do paliwa
+  liczą się tylko km drogowe.
+- Konfiguracja → Promy: porty (kody miejsc ze słownika), km promem, cena EUR netto za przejazd, notatka; jedno
+  połączenie działa w obie strony. Nowy port = nowe miejsce („Dodaj miejsce” w kalkulatorze). Na start:
+  Dunkierka (DUNK) – Rosslare (ROSL), 612,43 km, **bez ceny**.
+
 ## Serwis i strona zestawu
 
 - **Serwis** = okres, w którym auto (albo naczepa) jest niedostępne. Nie zmienia km ani kwot.
