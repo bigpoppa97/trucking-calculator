@@ -173,6 +173,12 @@ też np. dla WYSO-WAW), ale sama zapisuje do Bazy tras tylko pary lotnisk — pr
   połączenie działa w obie strony. Nowy port = nowe miejsce („Dodaj miejsce” w kalkulatorze). Na start:
   Dunkierka (DUNK) – Rosslare (ROSL), 612,43 km, **bez ceny**.
 
+## Grafik w Excelu z tablicy (od 07.12.2026)
+
+Zlecenia z tablicy wpisuje do „Grafik podwykonawców makro.xlsm” makro w samym pliku (moduł `docs/grafik/Tablica.bas`).
+Działa na komputerze biurowym, przy otwarciu pliku i co 10 minut. Tablica wygrywa w zleceniach. Komórek spoza zleceń
+makro nie rusza, a zlecenie poprawione ręcznie zostaje bez zmian. Instalacja i zasady: `docs/grafik/INSTRUKCJA.md`.
+
 ## Serwis i strona zestawu
 
 - **Serwis** = okres, w którym auto (albo naczepa) jest niedostępne. Nie zmienia km ani kwot.

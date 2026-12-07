@@ -19,6 +19,7 @@ import { loadBoardContext, retiredOn, servesBetween, type BoardContext, type Tru
 import type { DistanceService } from './distances.js'
 import { importExportFile, draftLabel, FIELD_LABELS, OVERRIDE_FIELD_LABELS, overrideAppValue, type ImportSummary } from './importService.js'
 import { DRAFT_PREFIX, replaceDraft } from './drafts.js'
+import { grafikFeed } from './grafikExport.js'
 import { atKey, displayAt, formatAt, normTime, parseAtInput, parseAtValue, type At } from './times.js'
 import { DEFAULT_THRESHOLDS, deriveIssues, fmtDate, syncDerivedIssues, type IssueThresholds } from './issues.js'
 import { planFleetSync, type FleetPlan } from './fleetList.js'
@@ -737,6 +738,32 @@ export class BoardService {
       },
       lastImport,
     }
+  }
+
+  /**
+   * The week's orders for the Excel planner macro (07.12.2026) — see grafikExport.ts. The same
+   * trucks and legs as the board's week (withdrawn trucks up to their last day).
+   */
+  async grafikWeekFeed(anyDayInWeek: string): Promise<string> {
+    const start = weekStart(anyDayInWeek)
+    const end = addDays(start, 6)
+    const { ctx, legsByTruck } = await this.loadWeeks([start], t => t.active && servesBetween(t, start, end))
+    const trucks = ctx.fleet.trucks
+      .filter(t => t.active && servesBetween(t, start, end))
+      .map(t => ({
+        id: t.id,
+        plates: [...t.plates].sort((a, b) => b.validFrom.localeCompare(a.validFrom)).map(p => p.plate),
+      }))
+    return grafikFeed({
+      weekStart: start,
+      weekNumber: isoWeekNumber(start),
+      trucks,
+      legsByTruck,
+      placeName: stop => {
+        const name = stop.code ? ctx.places.name(stop.code) : '?'
+        return name === '?' ? stop.raw : name
+      },
+    })
   }
 
   /**

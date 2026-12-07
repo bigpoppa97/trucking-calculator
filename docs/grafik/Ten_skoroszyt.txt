@@ -1,0 +1,16 @@
+Private Sub Workbook_Open()
+    TablicaAutoStart
+End Sub
+
+Private Sub Workbook_BeforeClose(Cancel As Boolean)
+    TablicaAutoStop
+End Sub
+
+Private Sub Workbook_NewSheet(ByVal Sh As Object)
+    If TypeOf Sh Is Worksheet Then
+        Application.OnTime Now + TimeValue("00:00:01"), "RunAddButtons"
+    End If
+End Sub
+Sub RunAddButtons()
+    AddButtonsToSheet ActiveSheet
+End Sub

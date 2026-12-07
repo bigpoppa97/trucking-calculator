@@ -50,6 +50,17 @@ export function registerBoardRoutes(app: FastifyInstance, deps: BoardRouteDeps):
     async (request, reply) => handle(reply, () => board.weekView(request.query.date ?? new Date().toISOString().slice(0, 10))),
   )
 
+  // Excel planner macro (07.12.2026): the week's orders as a tab-separated feed. No session —
+  // only from the office PC itself (auth.ts, LOCAL_ONLY_PATHS); see grafikExport.ts.
+  app.get<{ Querystring: { day?: string } }>(
+    '/api/grafik/week',
+    { schema: { querystring: { type: 'object', properties: { day: DATE } } } },
+    async (request, reply) => {
+      const feed = await board.grafikWeekFeed(request.query.day ?? new Date().toISOString().slice(0, 10))
+      return reply.header('content-type', 'text/plain; charset=utf-8').header('cache-control', 'no-store').send(feed)
+    },
+  )
+
   app.get<{ Params: { orderNo: string } }>('/api/board/orders/:orderNo', { schema: { params: ORDER_PARAMS } }, async (request, reply) =>
     handle(reply, () => board.orderDetails(request.params.orderNo)),
   )

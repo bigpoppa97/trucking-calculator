@@ -115,6 +115,13 @@ function viaLocalHttpsProxy(request: FastifyRequest): boolean {
 /** Routes that must work without a session. */
 const PUBLIC_PATHS = new Set(['/api/auth/login'])
 
+/**
+ * Routes for programs on the office PC itself, without a session (07.12.2026): the Excel
+ * planner's macro reads the week's orders. Only a request typed on this machine — loopback
+ * socket and Host, nothing added by a proxy — so never through the Cloudflare tunnel.
+ */
+const LOCAL_ONLY_PATHS = new Set(['/api/grafik/week'])
+
 export function registerAuthHook(app: FastifyInstance, deps: AuthDeps): void {
   app.decorateRequest('user', null)
   app.decorateRequest('authVia', null)
@@ -138,6 +145,10 @@ export function registerAuthHook(app: FastifyInstance, deps: AuthDeps): void {
     if (deps.access && assertion === null && !isLocalRequest(request)) return reply.status(401).send(ACCESS_REQUIRED)
 
     if (PUBLIC_PATHS.has(route ?? path) && PUBLIC_PATHS.has(path)) return
+    if (LOCAL_ONLY_PATHS.has(route ?? path) || LOCAL_ONLY_PATHS.has(path)) {
+      if (isLocalRequest(request) && LOCAL_ONLY_PATHS.has(path)) return
+      return reply.status(403).send({ error: { code: 'LOCAL_ONLY', message: 'Dostępne tylko z komputera biurowego.' } })
+    }
 
     if (assertion !== null && deps.access) {
       const identity = await deps.access.verify(assertion)

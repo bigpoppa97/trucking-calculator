@@ -92,6 +92,13 @@ export interface ComputedLeg {
   /** Km corrected by hand ("Km razem", or the older loaded / empty corrections). */
   kmManual: boolean
   przRole: 'none' | 'from' | 'to'
+  /**
+   * How many of `stops` are loading points at the start of the leg, and unloading points at its
+   * end (07.12.2026, for the Excel planner). A PRZ swap place is neither: it ends a 'from' leg
+   * and starts a 'to' leg.
+   */
+  loadCount: number
+  unloadCount: number
   /** Leg of a co-load (doładunek) riding with its main order on the same truck: no km of its own. */
   coLoad: boolean
 }
@@ -415,8 +422,15 @@ export function buildOrder(row: OrderRow, overrides: Record<string, OverrideInfo
     // place sits between the last loading and the first unloading, as before.
     const route = [...loadStops, ...unloadStops]
     const at = swapIndex(route, swapStop)
-    const stopsA = at > 0 && at < route.length - 1 ? route.slice(0, at + 1) : [...loadStops, swapStop]
-    const stopsB = at > 0 && at < route.length - 1 ? route.slice(at) : [swapStop, ...unloadStops]
+    const split = at > 0 && at < route.length - 1
+    const stopsA = split ? route.slice(0, at + 1) : [...loadStops, swapStop]
+    const stopsB = split ? route.slice(at) : [swapStop, ...unloadStops]
+    // Loading / unloading points of each leg (the swap place itself is neither).
+    const nLoad = loadStops.length
+    const countsA = split ? { loadCount: Math.min(nLoad, at), unloadCount: Math.max(0, at - nLoad) } : { loadCount: nLoad, unloadCount: 0 }
+    const countsB = split
+      ? { loadCount: Math.max(0, nLoad - at - 1), unloadCount: route.length - Math.max(at + 1, nLoad) }
+      : { loadCount: 0, unloadCount: unloadStops.length }
     const startA = loadDate
     const endA = swapDate < startA ? startA : swapDate
     const startB = endA
@@ -439,6 +453,7 @@ export function buildOrder(row: OrderRow, overrides: Record<string, OverrideInfo
       stops: stopsA,
       amount: entry.amountFrom,
       przRole: 'from',
+      ...countsA,
     })
     legs.push({
       ...baseLeg,
@@ -453,6 +468,7 @@ export function buildOrder(row: OrderRow, overrides: Record<string, OverrideInfo
       stops: stopsB,
       amount: entry.amountTo,
       przRole: 'to',
+      ...countsB,
     })
     skonto = applySkonto(legs, row, ctx, loadDate)
   } else {
@@ -470,6 +486,8 @@ export function buildOrder(row: OrderRow, overrides: Record<string, OverrideInfo
       stops: [...loadStops, ...unloadStops],
       amount: cost,
       przRole: 'none',
+      loadCount: loadStops.length,
+      unloadCount: unloadStops.length,
     })
   }
 
