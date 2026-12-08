@@ -51,6 +51,7 @@ Private nextRun As Date
 Private busy As Boolean
 Private changes As Long
 Private notPlaced As String
+Private summary As String
 
 ' ---------------------------------------------------------------- uruchamianie
 
@@ -89,6 +90,7 @@ Private Sub RunSync(silent As Boolean)
     busy = True
     changes = 0
     notPlaced = ""
+    summary = ""
     Dim problems As String
     Dim ok As Boolean
     Dim oldEvents As Boolean, oldScreen As Boolean
@@ -153,6 +155,7 @@ finish:
     Dim msg As String
     If ok Then
         msg = "Tablica " & Format(Now, "hh:mm") & ": zmian " & changes
+        If Not silent And summary <> "" Then msg = msg & vbLf & vbLf & summary
     Else
         msg = "Tablica: b³¹d"
     End If
@@ -179,6 +182,7 @@ Private Sub SyncSheet(ws As Worksheet, monday As Date)
     Dim weekId As String
     weekId = DateToIso(monday)
     FixDates ws, monday
+    Dim nNew As Long, nUpd As Long, nDel As Long, nTrucks As Long
 
     ' Kolumny aut: nag³ówek w wierszu 1 ("KNS9890W (kierowca)") co 5 kolumn od B.
     Dim colOfTruck As Object
@@ -189,7 +193,10 @@ Private Sub SyncSheet(ws As Worksheet, monday As Date)
         plate = NormPlate(PlateOf(CStr(ws.Cells(1, c).Value)))
         If plate <> "" Then
             If truckOfPlate.Exists(plate) Then
-                If Not colOfTruck.Exists(truckOfPlate(plate)) Then colOfTruck.Add truckOfPlate(plate), c
+                If Not colOfTruck.Exists(truckOfPlate(plate)) Then
+                    colOfTruck.Add truckOfPlate(plate), c
+                    nTrucks = nTrucks + 1
+                End If
             End If
         End If
     Next g
@@ -249,12 +256,16 @@ Private Sub SyncSheet(ws As Worksheet, monday As Date)
                 If Not frozen.Exists(CStr(lg(5, i))) Then
                     ws.Range(ws.Cells(r, c), ws.Cells(r, c + 4)).ClearContents
                     changes = changes + 1
+                    nDel = nDel + 1
                     keep(i) = False
                     lgDirty = True
                 End If
             Else
                 handled(e) = True
-                If WriteEvent(ws, r, c, e, i) Then changes = changes + 1
+                If WriteEvent(ws, r, c, e, i) Then
+                    changes = changes + 1
+                    nUpd = nUpd + 1
+                End If
             End If
         End If
     Next i
@@ -278,9 +289,18 @@ Private Sub SyncSheet(ws As Worksheet, monday As Date)
                 AddLogRow weekId, wantRow, c, evKey(e), evOrder(e)
                 WriteEvent ws, wantRow, c, e, lgN
                 changes = changes + 1
+                nNew = nNew + 1
             End If
         End If
     Next e
+
+    Dim nFrozen As Long
+    For e = 1 To evN
+        If frozen.Exists(evOrder(e)) Then nFrozen = nFrozen + 1
+    Next e
+    summary = summary & "Tydzieñ " & Application.WorksheetFunction.IsoWeekNum(monday) & " - arkusz " & ws.Name & ": " & _
+        "z tablicy " & evN & ", auta " & nTrucks & ", dopisane " & nNew & ", zmienione " & nUpd & ", usuniête " & nDel & _
+        IIf(nFrozen > 0, ", poprawione rêcznie (bez zmian) " & nFrozen, "") & vbLf
 End Sub
 
 ' Wpisuje piêæ komórek wpisu e w wierszu r od kolumny c; zapamiêtuje w logu (wiersz i).
@@ -351,18 +371,33 @@ End Function
 
 ' ---------------------------------------------------------------- arkusze tygodni
 
+' Data z komórki: prawdziwa data albo tekst "7.12.2026" / "07.12.2026". 0 = brak.
+Private Function CellDate(v As Variant) As Long
+    Dim p() As String
+    CellDate = 0
+    If VarType(v) = vbDate Then
+        CellDate = CLng(Int(CDbl(v)))
+    ElseIf VarType(v) = vbString Then
+        p = Split(Trim$(CStr(v)), ".")
+        If UBound(p) = 2 Then
+            If IsNumeric(p(0)) And IsNumeric(p(1)) And IsNumeric(p(2)) And Len(p(2)) = 4 Then
+                On Error Resume Next
+                CellDate = CLng(DateSerial(CInt(p(2)), CInt(p(1)), CInt(p(0))))
+                On Error GoTo 0
+            End If
+        End If
+    End If
+End Function
+
 ' Arkusz, którego A5 to ten poniedzia³ek. found = ile takich arkuszy.
 Private Function FindWeekSheet(monday As Date, ByRef found As Integer) As Worksheet
-    Dim ws As Worksheet, v As Variant
+    Dim ws As Worksheet
     found = 0
     For Each ws In ThisWorkbook.Worksheets
         If ws.Name <> LOG_SHEET Then
-            v = ws.Range("A5").Value
-            If IsDate(v) Then
-                If CLng(CDate(v)) = CLng(monday) Then
-                    found = found + 1
-                    Set FindWeekSheet = ws
-                End If
+            If CellDate(ws.Range("A5").Value) = CLng(monday) Then
+                found = found + 1
+                Set FindWeekSheet = ws
             End If
         End If
     Next ws
@@ -371,16 +406,14 @@ End Function
 
 ' Arkusz z najpóŸniejszym poniedzia³kiem w A5 (przy remisie - ten bardziej na prawo).
 Private Function LatestWeekSheet() As Worksheet
-    Dim ws As Worksheet, v As Variant, best As Long
+    Dim ws As Worksheet, d As Long, best As Long
     best = 0
     For Each ws In ThisWorkbook.Worksheets
         If ws.Name <> LOG_SHEET And ws.Visible = xlSheetVisible Then
-            v = ws.Range("A5").Value
-            If IsDate(v) Then
-                If CLng(CDate(v)) >= best Then
-                    best = CLng(CDate(v))
-                    Set LatestWeekSheet = ws
-                End If
+            d = CellDate(ws.Range("A5").Value)
+            If d > 0 And d >= best Then
+                best = d
+                Set LatestWeekSheet = ws
             End If
         End If
     Next ws
@@ -391,7 +424,7 @@ Private Function CreateWeekSheet(monday As Date) As Worksheet
     Dim src As Worksheet, ws As Worksheet
     Set src = LatestWeekSheet()
     If src Is Nothing Then Exit Function
-    If CLng(CDate(src.Range("A5").Value)) > CLng(monday) Then Exit Function
+    If CellDate(src.Range("A5").Value) > CLng(monday) Then Exit Function
 
     Dim oldAlerts As Boolean
     oldAlerts = Application.DisplayAlerts
@@ -422,13 +455,11 @@ Private Function CreateWeekSheet(monday As Date) As Worksheet
 End Function
 
 Private Sub FixDates(ws As Worksheet, monday As Date)
+    ' Prawdziwe daty (tak¿e w miejsce dat wpisanych jako tekst).
     Dim d As Integer, v As Variant
     For d = 0 To 6
         v = ws.Cells(5 + 2 * d, 1).Value
-        If Not IsDate(v) Then
-            ws.Cells(5 + 2 * d, 1).Value = monday + d
-            changes = changes + 1
-        ElseIf CLng(CDate(v)) <> CLng(monday + d) Then
+        If VarType(v) <> vbDate Or CellDate(v) <> CLng(monday + d) Then
             ws.Cells(5 + 2 * d, 1).Value = monday + d
             changes = changes + 1
         End If
@@ -511,10 +542,12 @@ Private Function StripQuote(s As String) As String
     If Left$(s, 1) = "'" Then StripQuote = Mid$(s, 2) Else StripQuote = s
 End Function
 
-Private Sub AddLogRow(weekId As String, r As Long, c As Long, key As String, orderNo As String)
+Private Sub AddLogRow(wk As String, r As Long, c As Long, key As String, orderNo As String)
     lgN = lgN + 1
-    If lgN > UBound(lg, 2) Then ReDim Preserve lg(1 To LOG_COLS, 1 To UBound(lg, 2) * 2)
-    lg(1, lgN) = weekId
+    If lgN > UBound(lg, 2) Then
+        ReDim Preserve lg(1 To LOG_COLS, 1 To UBound(lg, 2) * 2)
+    End If
+    lg(1, lgN) = wk
     lg(2, lgN) = r
     lg(3, lgN) = c
     lg(4, lgN) = key
