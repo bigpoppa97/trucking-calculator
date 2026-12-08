@@ -9,6 +9,7 @@ Od 07.12.2026 zlecenia z tablicy trafiają same do pliku „Grafik podwykonawcó
   - dzień rozładunku: „Budapeszt - rozładunek”.
   - Przepinka: „Katowice - przepinka do KN…” u auta oddającego i „Katowice - przepinka od KN…” (z kwotą) u przejmującego.
   - Km = z ładunkiem + pusty dojazd (`=1080+390`). Zysk = `=obrót-podwykonawca`, a przy promie dodatkowo `-kwota promu`.
+  - Rozładunek i załadunek w tym samym miejscu i dniu: jeden wpis „Frankfurt - rozładunek, załadunek” z kwotami nowego zlecenia (od 08.12.2026).
   - Doładunek: „… - doładunek do 79-…” (km 0). Anulacja płatna: „A - B - anulacja płatna” (kwoty, km 0). Zlecenie wstępne z dopiskiem „(wstępne)”.
 - Wpis idzie do pierwszego wolnego z dwóch wierszy dnia (wolny = wszystkie 5 komórek puste). Gdy oba są zajęte, makro nic nie nadpisuje, tylko pokazuje wpis w „Nie zmieściło się”.
 - Zlecenia nadpisuje tablica: zmiana kwoty, dnia albo auta w aplikacji lub na tablicy przenosi się do grafiku, a anulowane zlecenie znika.

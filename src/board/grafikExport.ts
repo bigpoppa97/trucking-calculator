@@ -10,6 +10,9 @@ import type { ComputedLeg, ComputedOrder, Stop } from './compute.js'
  *   load day:    "Kraków, Katowice - załadunek" | obrót | km | obrót podwykonawcy | zysk
  *   unload day:  "Budapeszt - rozładunek"
  *
+ * Unloading and loading at the same place on the same day go into one entry, as typed by hand
+ * (08.12.2026): "Frankfurt - rozładunek, załadunek" with the new order's money (key "<E key>+<S key>").
+ *
  * Only orders: notes, pauses, positions and driver changes stay typed by hand. Cells the macro
  * wrote and somebody changed afterwards stay as they are (the macro's business, not the feed's).
  *
@@ -41,6 +44,8 @@ export interface GrafikEvent {
   ferry: number
   /** Sort within the day. */
   sort: string
+  /** Plain unloading / loading at `place` (can be joined into one entry); null for anything else. */
+  plain?: { kind: 'load' | 'unload'; place: string; suffix: string } | undefined
 }
 
 export interface GrafikTruckRef {
@@ -140,6 +145,10 @@ export function grafikEvents(input: GrafikFeedInput): GrafikEvent[] {
           cost,
           ferry: ferry > 0 ? ferry : 0,
           sort: `${l.startTime ?? '99:99'}|1`,
+          plain:
+            !o.paidCancel && !(l.coLoad && o.coLoad) && l.przRole !== 'to' && loads.length > 0
+              ? { kind: 'load', place: names(loads, placeName), suffix: draft }
+              : undefined,
         })
       }
 
@@ -163,15 +172,63 @@ export function grafikEvents(input: GrafikFeedInput): GrafikEvent[] {
           km: '',
           cost: null,
           ferry: 0,
-          // Unknown hour: an unloading comes before a loading on the same day.
-          sort: `${l.endTime ?? '00:00'}|0`,
+          // Unknown hour: an unloading comes before a loading on the same day — unless the leg also
+          // loaded that day (then it comes last).
+          sort: l.endTime !== null ? `${l.endTime}|0` : l.startDate === l.endDate ? '99:99|2' : '00:00|0',
+          plain: l.przRole !== 'from' && unloads.length > 0 ? { kind: 'unload', place: names(unloads, placeName), suffix: draft } : undefined,
         })
       }
     }
   }
 
   events.sort((a, b) => a.truckId - b.truckId || a.day - b.day || a.sort.localeCompare(b.sort) || a.key.localeCompare(b.key))
-  return events
+  return joinSamePlace(events)
+}
+
+/**
+ * "Frankfurt - rozładunek" + "Frankfurt - załadunek" on the same truck and day → one entry
+ * "Frankfurt - rozładunek, załadunek" (the planner's own style; also leaves the day's second row
+ * free). The loading's money and order; the entry sits where the unloading was.
+ */
+function joinSamePlace(events: GrafikEvent[]): GrafikEvent[] {
+  // Pair each plain unloading with a plain loading at the same place, truck and day.
+  const partner = new Map<GrafikEvent, GrafikEvent>()
+  for (const e of events) {
+    if (e.plain?.kind !== 'unload') continue
+    const load = events.find(
+      x =>
+        !partner.has(x) &&
+        x.truckId === e.truckId &&
+        x.day === e.day &&
+        x.plain?.kind === 'load' &&
+        x.plain.place === e.plain!.place &&
+        x.plain.suffix === e.plain!.suffix,
+    )
+    if (load) {
+      partner.set(e, load)
+      partner.set(load, e)
+    }
+  }
+  const out: GrafikEvent[] = []
+  const done = new Set<GrafikEvent>()
+  for (const e of events) {
+    if (done.has(e)) continue
+    const other = partner.get(e)
+    if (other === undefined) {
+      out.push(e)
+      continue
+    }
+    done.add(other)
+    const [unload, load] = e.plain!.kind === 'unload' ? [e, other] : [other, e]
+    out.push({
+      ...load,
+      key: `${unload.key}+${load.key}`,
+      text: clean(`${unload.plain!.place} - rozładunek, załadunek${load.plain!.suffix}`),
+      sort: e.sort,
+      plain: undefined,
+    })
+  }
+  return out
 }
 
 function num(n: number | null): string {

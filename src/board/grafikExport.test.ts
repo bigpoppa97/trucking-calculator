@@ -115,6 +115,21 @@ describe('Excel planner feed (/api/grafik/week)', () => {
     expect(next.map(e => [e.day, e.key, e.text])).toEqual([[0, '79-3-26|0|E', 'Warszawa - rozładunek']])
   })
 
+  it('joins unloading and loading at the same place on the same day (08.12.2026)', async () => {
+    await call({ method: 'POST', url: '/api/board/fleet', payload: { plate: 'AA1001A', validFrom: '2026-01-01', carrier: 'Alfa' } })
+    const data = await exportFile([
+      ['79-1-26', 'Klient', 'Monachium', '2026-09-21', 'Frankfurt', '2026-09-21', 'Alfa', 620, 520, '', 'AA1001A', 'TRX1'],
+      ['79-2-26', 'Klient', 'Frankfurt', '2026-09-21', 'Wysogotowo', '2026-09-22', 'Alfa', 1600, 1300, '', 'AA1001A', 'TRX1'],
+    ])
+    expect((await call({ method: 'POST', url: '/api/board/import', payload: { filename: 'e.xlsx', mode: 'daily', dataBase64: data } })).statusCode).toBe(200)
+    const { ev } = parse((await app.inject({ method: 'GET', url: '/api/grafik/week?day=2026-09-21' })).body)
+    expect(ev.map(e => [e.day, e.key, e.order, e.text, e.rev, e.cost])).toEqual([
+      [0, '79-1-26|0|S', '79-1-26', 'Monachium - załadunek', '620', '520'],
+      [0, '79-1-26|0|E+79-2-26|0|S', '79-2-26', 'Frankfurt - rozładunek, załadunek', '1600', '1300'],
+      [1, '79-2-26|0|E', '79-2-26', 'Wysogotowo - rozładunek', '', ''],
+    ])
+  })
+
   it('is refused through the tunnel or with a non-local Host', async () => {
     let res = await app.inject({ method: 'GET', url: '/api/grafik/week?day=2026-09-23', headers: { 'cf-ray': 'abc', 'cf-connecting-ip': '1.2.3.4' } })
     expect(res.statusCode).toBe(403)
