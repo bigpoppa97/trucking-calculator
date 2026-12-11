@@ -216,90 +216,130 @@ Private Sub SyncSheet(ws As Worksheet, monday As Date)
     Next i
     Dim frozen As Object
     Set frozen = CreateObject("Scripting.Dictionary")
+    Dim part As Variant
     For i = 1 To lgN
         If lg(6, i) = "M" Then
-            If Not frozen.Exists(CStr(lg(5, i))) Then frozen.Add CStr(lg(5, i)), True
+            ' Wpis wspólny dwóch zleceñ ("79-1,79-2") zamra¿a oba.
+            For Each part In Split(CStr(lg(5, i)), ",")
+                If Not frozen.Exists(CStr(part)) Then frozen.Add CStr(part), True
+            Next part
         End If
     Next i
 
-    ' Wpisy z tablicy po kluczu.
+    ' Wpisy z tablicy, które makro ma prowadziæ (auto w arkuszu, zlecenie niepoprawione rêcznie).
+    Dim e As Long
+    Dim active() As Boolean
+    ReDim active(0 To evN)
     Dim evIndex As Object
     Set evIndex = CreateObject("Scripting.Dictionary")
-    Dim e As Long
     For e = 1 To evN
-        If Not evIndex.Exists(evKey(e)) Then evIndex.Add evKey(e), e
+        active(e) = colOfTruck.Exists(evTruck(e)) And Not IsFrozen(frozen, evOrder(e))
+        If active(e) And Not evIndex.Exists(evKey(e)) Then evIndex.Add evKey(e), e
     Next e
-    Dim handled() As Boolean
-    ReDim handled(0 To evN)
 
-    ' 2. Wpisy makra w tym tygodniu: zostaj¹ / aktualizacja / usuniêcie.
-    Dim keep() As Boolean
-    ReDim keep(0 To lgN)
-    Dim r As Long, wantCol As Long, wantRow As Long
+    ' 2. Wpisy makra, których ju¿ nie ma (albo s¹ w innym dniu / aucie): usun¹æ.
+    Dim r As Long
     For i = 1 To lgN
-        keep(i) = True
         If lg(1, i) = weekId And lg(6, i) = "A" Then
             r = CLng(lg(2, i))
             c = CLng(lg(3, i))
             e = 0
             If evIndex.Exists(CStr(lg(4, i))) Then e = evIndex(CStr(lg(4, i)))
             If e > 0 Then
-                If frozen.Exists(evOrder(e)) Or Not colOfTruck.Exists(evTruck(e)) Then
-                    e = 0
-                Else
-                    wantCol = colOfTruck(evTruck(e))
-                    ' Ten sam dzieñ i to samo auto: aktualizacja na miejscu.
-                    If wantCol <> c Or (r - 4) \ 2 <> evDay(e) Then e = 0
-                End If
+                If colOfTruck(evTruck(e)) <> c Or (r - 4) \ 2 <> evDay(e) Then e = 0
             End If
-            If e = 0 Then
-                If Not frozen.Exists(CStr(lg(5, i))) Then
-                    ws.Range(ws.Cells(r, c), ws.Cells(r, c + 4)).ClearContents
-                    changes = changes + 1
-                    nDel = nDel + 1
-                    keep(i) = False
-                    lgDirty = True
-                End If
-            Else
-                handled(e) = True
-                If WriteEvent(ws, r, c, e, i) Then
-                    changes = changes + 1
-                    nUpd = nUpd + 1
-                End If
+            If e = 0 And Not IsFrozen(frozen, CStr(lg(5, i))) Then
+                ws.Range(ws.Cells(r, c), ws.Cells(r, c + 4)).ClearContents
+                lg(6, i) = "X"
+                changes = changes + 1
+                nDel = nDel + 1
+                lgDirty = True
             End If
         End If
     Next i
-    CompactLog keep
 
-    ' 3. Nowe wpisy: pierwszy wolny z dwóch wierszy dnia.
-    For e = 1 To evN
-        If Not handled(e) And Not frozen.Exists(evOrder(e)) And colOfTruck.Exists(evTruck(e)) Then
-            c = colOfTruck(evTruck(e))
-            wantRow = 0
-            For r = 4 + 2 * evDay(e) To 5 + 2 * evDay(e)
-                If RowFree(ws, r, c) Then
-                    wantRow = r
-                    Exit For
+    ' 3. Ka¿dy dzieñ ka¿dego auta: wpisy makra w kolejnoœci z tablicy (roz³adunek przed za³adunkiem),
+    '    w wierszach wolnych albo zajêtych przez makro. Wpisy rêczne stoj¹, gdzie stoj¹.
+    Dim tk As Variant, d As Integer, n As Integer, k2 As Integer
+    Dim want(1 To 8) As Long, slotRow(1 To 2) As Long, slotOwner(1 To 2) As Long, nSlots As Integer
+    Dim same As Boolean, owner As Long
+    For Each tk In colOfTruck.Keys
+        c = colOfTruck(tk)
+        For d = 0 To 6
+            n = 0
+            For e = 1 To evN
+                If active(e) And evTruck(e) = CStr(tk) And evDay(e) = d Then
+                    If n < 8 Then
+                        n = n + 1
+                        want(n) = e
+                    End If
+                End If
+            Next e
+            nSlots = 0
+            For r = 4 + 2 * d To 5 + 2 * d
+                owner = OwnerAt(weekId, r, c)
+                If owner > 0 Or RowFree(ws, r, c) Then
+                    nSlots = nSlots + 1
+                    slotRow(nSlots) = r
+                    slotOwner(nSlots) = owner
                 End If
             Next r
-            If wantRow = 0 Then
-                notPlaced = notPlaced & "- " & ws.Name & ", " & PlateOf(CStr(ws.Cells(1, c).Value)) & ", " & _
-                    Format(monday + evDay(e), "dd.mm") & ": " & evText(e) & vbLf
-            Else
-                AddLogRow weekId, wantRow, c, evKey(e), evOrder(e)
-                WriteEvent ws, wantRow, c, e, lgN
-                changes = changes + 1
-                nNew = nNew + 1
+            If n > 0 Or nSlots > 0 Then
+                ' Ten sam uk³ad co dot¹d? Wtedy tylko aktualizacja kwot / tekstów.
+                same = True
+                For k2 = 1 To nSlots
+                    If k2 <= n Then
+                        If slotOwner(k2) = 0 Then
+                            same = False
+                        ElseIf CStr(lg(4, slotOwner(k2))) <> evKey(want(k2)) Then
+                            same = False
+                        End If
+                    ElseIf slotOwner(k2) > 0 Then
+                        same = False
+                    End If
+                Next k2
+                If same Then
+                    For k2 = 1 To nSlots
+                        If k2 <= n Then
+                            If WriteEvent(ws, slotRow(k2), c, want(k2), slotOwner(k2)) Then
+                                changes = changes + 1
+                                nUpd = nUpd + 1
+                            End If
+                        End If
+                    Next k2
+                Else
+                    ' Nowy uk³ad dnia: wpisy makra od nowa, po kolei.
+                    For k2 = 1 To nSlots
+                        If slotOwner(k2) > 0 Then
+                            ws.Range(ws.Cells(slotRow(k2), c), ws.Cells(slotRow(k2), c + 4)).ClearContents
+                            lg(6, slotOwner(k2)) = "X"
+                            lgDirty = True
+                        End If
+                    Next k2
+                    For k2 = 1 To nSlots
+                        If k2 <= n Then
+                            AddLogRow weekId, slotRow(k2), c, evKey(want(k2)), evOrder(want(k2))
+                            WriteEvent ws, slotRow(k2), c, want(k2), lgN
+                            nNew = nNew + 1
+                        End If
+                    Next k2
+                    changes = changes + 1
+                End If
+                For k2 = nSlots + 1 To n
+                    notPlaced = notPlaced & "- " & ws.Name & ", " & PlateOf(CStr(ws.Cells(1, c).Value)) & ", " & _
+                        Format(monday + d, "dd.mm") & ": " & evText(want(k2)) & vbLf
+                Next k2
             End If
-        End If
-    Next e
+        Next d
+    Next tk
+    DropDeleted
 
     Dim nFrozen As Long
     For e = 1 To evN
-        If frozen.Exists(evOrder(e)) Then nFrozen = nFrozen + 1
+        If IsFrozen(frozen, evOrder(e)) Then nFrozen = nFrozen + 1
     Next e
     summary = summary & "Tydzieñ " & Application.WorksheetFunction.IsoWeekNum(monday) & " - arkusz " & ws.Name & ": " & _
-        "z tablicy " & evN & ", auta " & nTrucks & ", dopisane " & nNew & ", zmienione " & nUpd & ", usuniête " & nDel & _
+        "z tablicy " & evN & ", auta " & nTrucks & ", wpisane " & nNew & ", zmienione " & nUpd & ", usuniête " & nDel & _
         IIf(nFrozen > 0, ", poprawione rêcznie (bez zmian) " & nFrozen, "") & vbLf
 End Sub
 
@@ -498,7 +538,7 @@ End Function
 Private Sub LoadLog()
     Dim ws As Worksheet, last As Long, i As Long, k As Integer, data As Variant
     Set ws = LogSheet()
-    last = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+    last = LastLogRow(ws)
     lgN = 0
     ReDim lg(1 To LOG_COLS, 1 To 16)
     lgDirty = False
@@ -518,7 +558,7 @@ End Sub
 Private Sub SaveLog()
     Dim ws As Worksheet, i As Long, k As Integer, out() As Variant, last As Long
     Set ws = LogSheet()
-    last = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+    last = LastLogRow(ws)
     If last >= 2 Then ws.Range(ws.Cells(2, 1), ws.Cells(last, LOG_COLS)).ClearContents
     If lgN > 0 Then
         ReDim out(1 To lgN, 1 To LOG_COLS)
@@ -560,12 +600,22 @@ Private Sub AddLogRow(wk As String, r As Long, c As Long, key As String, orderNo
     lgDirty = True
 End Sub
 
-Private Sub CompactLog(keep() As Boolean)
-    Dim i As Long, j As Long, k As Integer, n As Long
-    n = lgN
+' Ostatni wiersz logu (kolumna A bez przerw od wiersza 2).
+Private Function LastLogRow(ws As Worksheet) As Long
+    Dim r As Long
+    r = 1
+    Do While CStr(ws.Cells(r + 1, 1).Value) <> ""
+        r = r + 1
+    Loop
+    LastLogRow = r
+End Function
+
+' Usuwa z logu wiersze oznaczone "X".
+Private Sub DropDeleted()
+    Dim i As Long, j As Long, k As Integer
     j = 0
-    For i = 1 To n
-        If keep(i) Then
+    For i = 1 To lgN
+        If CStr(lg(6, i)) <> "X" Then
             j = j + 1
             If j <> i Then
                 For k = 1 To LOG_COLS
@@ -574,8 +624,37 @@ Private Sub CompactLog(keep() As Boolean)
             End If
         End If
     Next i
+    If j <> lgN Then lgDirty = True
     lgN = j
 End Sub
+
+' Wiersz logu (makro, nie rêczny, nieusuniêty) dla komórki w tym tygodniu; 0 = brak.
+Private Function OwnerAt(weekId As String, r As Long, c As Long) As Long
+    Dim i As Long
+    OwnerAt = 0
+    For i = 1 To lgN
+        If CStr(lg(6, i)) = "A" Then
+            If CLng(lg(2, i)) = r And CLng(lg(3, i)) = c Then
+                If CStr(lg(1, i)) = weekId Then
+                    OwnerAt = i
+                    Exit Function
+                End If
+            End If
+        End If
+    Next i
+End Function
+
+' Zlecenie (albo kilka: "79-1,79-2") poprawione rêcznie?
+Private Function IsFrozen(frozen As Object, orders As String) As Boolean
+    Dim part As Variant
+    IsFrozen = False
+    For Each part In Split(orders, ",")
+        If frozen.Exists(CStr(part)) Then
+            IsFrozen = True
+            Exit Function
+        End If
+    Next part
+End Function
 
 ' ---------------------------------------------------------------- dane z tablicy
 

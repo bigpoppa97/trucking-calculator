@@ -125,7 +125,7 @@ describe('Excel planner feed (/api/grafik/week)', () => {
     const { ev } = parse((await app.inject({ method: 'GET', url: '/api/grafik/week?day=2026-09-21' })).body)
     expect(ev.map(e => [e.day, e.key, e.order, e.text, e.rev, e.cost])).toEqual([
       [0, '79-1-26|0|S', '79-1-26', 'Monachium - załadunek', '620', '520'],
-      [0, '79-1-26|0|E+79-2-26|0|S', '79-2-26', 'Frankfurt - rozładunek, załadunek', '1600', '1300'],
+      [0, '79-1-26|0|E+79-2-26|0|S', '79-1-26,79-2-26', 'Frankfurt - rozładunek, załadunek', '1600', '1300'],
       [1, '79-2-26|0|E', '79-2-26', 'Wysogotowo - rozładunek', '', ''],
     ])
   })

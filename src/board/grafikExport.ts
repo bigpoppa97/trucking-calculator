@@ -144,7 +144,9 @@ export function grafikEvents(input: GrafikFeedInput): GrafikEvent[] {
           km: kmCell(l, o.paidCancel !== null || l.coLoad),
           cost,
           ferry: ferry > 0 ? ferry : 0,
-          sort: `${l.startTime ?? '99:99'}|1`,
+          // Within a day: unloadings of earlier orders, then loadings, then unloadings of orders
+          // loaded the same day (11.12.2026: hours are time windows, not the order of work).
+          sort: `1|${l.startTime ?? '99:99'}`,
           plain:
             !o.paidCancel && !(l.coLoad && o.coLoad) && l.przRole !== 'to' && loads.length > 0
               ? { kind: 'load', place: names(loads, placeName), suffix: draft }
@@ -172,9 +174,7 @@ export function grafikEvents(input: GrafikFeedInput): GrafikEvent[] {
           km: '',
           cost: null,
           ferry: 0,
-          // Unknown hour: an unloading comes before a loading on the same day — unless the leg also
-          // loaded that day (then it comes last).
-          sort: l.endTime !== null ? `${l.endTime}|0` : l.startDate === l.endDate ? '99:99|2' : '00:00|0',
+          sort: `${l.startDate === l.endDate ? 2 : 0}|${l.endTime ?? '99:99'}`,
           plain: l.przRole !== 'from' && unloads.length > 0 ? { kind: 'unload', place: names(unloads, placeName), suffix: draft } : undefined,
         })
       }
@@ -223,6 +223,8 @@ function joinSamePlace(events: GrafikEvent[]): GrafikEvent[] {
     out.push({
       ...load,
       key: `${unload.key}+${load.key}`,
+      // Both orders: an entry edited by hand freezes both in the planner macro.
+      orderNo: unload.orderNo === load.orderNo ? load.orderNo : `${unload.orderNo},${load.orderNo}`,
       text: clean(`${unload.plain!.place} - rozładunek, załadunek${load.plain!.suffix}`),
       sort: e.sort,
       plain: undefined,
